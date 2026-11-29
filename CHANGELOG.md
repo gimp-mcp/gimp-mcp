@@ -13,6 +13,8 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-29
+
 ### Fixed
 - `batch_export` rejects duplicate output names in the same resolved directory
   before writing files. Include `{index}` in `name_pattern` to give same-named
@@ -457,7 +459,8 @@ First release on PyPI as `gimp-mcp-plugin` (#96).
 - `get_pixel_color` returns sRGB instead of linear values (#55).
 - The plugin no longer crashes after a client-side timeout (#82).
 
-[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.3.0...v0.4.0
