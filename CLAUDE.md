@@ -62,7 +62,33 @@ Claude Code started in the repo uses `.mcp.json`, which does the same.
 
 ## Development Commands
 
-There are no build, test, or lint commands as this is a simple Python script project without dependencies or test framework.
+There is no build step.
+
+- **Lint:** ruff **0.15.11**, pinned in both `.github/workflows/lint.yml` (CI) and
+  `.pre-commit-config.yaml` (hook, `ruff-check --fix`); bump both together. Run
+  `uvx ruff@0.15.11 check`. Only `ruff check` is used: the code was never formatted with
+  `ruff format`, so `ruff format --check` flags almost every file with any ruff version.
+  Don't reformat files.
+- **Tests:** no pytest (not a dependency, and `pytest tests` fails at collection: a few
+  files run their checks and `sys.exit` on import, and
+  `tests/continuous_edit_test/continuous_edit_test.py` parses the command line on import).
+  Every file in `tests/` is a plain script, a few built on `unittest`, exiting 0 on pass
+  and 1 on fail; run each one directly, e.g.
+  `uv run python tests/test_version_handshake.py`. No CI job runs them. `*_live.py` tests
+  need a running GIMP with the MCP server (`GIMP_MCP_PORT` selects the port), as does
+  `run_tests.py` at the repo root (hardcoded port 9877). `tests/test_add_text_metadata.py`
+  and `tests/test_pixel_color_srgb.py` also connect to 9877, despite having no `_live` suffix.
+  To run every offline test (and none of those three):
+  ```bash
+  for f in tests/test_*.py; do case "$f" in *_live.py|*test_add_text_metadata.py|*test_pixel_color_srgb.py) continue;; esac; uv run python "$f" >/dev/null 2>&1 || echo "FAIL $f"; done
+  ```
+  With a Snap GIMP, run live tests with `TMPDIR` set to a directory under your home (e.g.
+  `TMPDIR=~/tmp`): Snap GIMP has a private `/tmp`, so files the tests pass through it are
+  not found (`test_bitmap_composite_live.py` and `test_sprite_sheet_edit_text_live.py` fail
+  without it).
+  New offline tests can load the plugin without GIMP through `install_gi_stub()` and
+  `load_plugin()` from `tests/test_pdb_status.py`, as `tests/test_grouped_layers.py` and
+  `tests/test_layer_undo_groups.py` do.
 
 ## API Usage
 
