@@ -2459,8 +2459,9 @@ class MCPPlugin(Gimp.PlugIn):
         if layer_index is not None:
             layer_index = self._index(layer_index, "layer_index")
         if layer_name is not None:
-            layers = image.get_layers()
-            for layer in layers:
+            # The whole tree, so layers inside groups are found too. GIMP keeps
+            # item names unique within an image, so at most one layer matches.
+            for layer in self._walk_layers(image.get_layers()):
                 if layer.get_name() == layer_name:
                     return layer
             raise RuntimeError(f"Layer '{layer_name}' not found")
@@ -4075,12 +4076,20 @@ class MCPPlugin(Gimp.PlugIn):
             layer_name  = params.get("layer_name", None)
             image    = self._get_image(image_index)
             layer    = self._resolve_layer(image, layer_name, None)
-            layers   = image.get_layers()
-            position = layers.index(layer) if layer in layers else 0
+            # The copy goes directly above the source, in the source's group.
+            parent   = layer.get_parent()
+            position = image.get_item_position(layer)
             image.undo_group_start()
             try:
                 new_layer = layer.copy()
-                image.insert_layer(new_layer, None, position)
+                try:
+                    self._check_ok(image.insert_layer(new_layer, parent, position),
+                                   "Inserting the copy")
+                except Exception:
+                    # Never in the image, so free it here (after _check_ok has
+                    # read GIMP's error: delete() is a PDB call too).
+                    new_layer.delete()
+                    raise
             finally:
                 image.undo_group_end()
             Gimp.displays_flush()
@@ -4173,8 +4182,10 @@ class MCPPlugin(Gimp.PlugIn):
             image = self._get_image(image_index)
             layer = self._resolve_layer(image, layer_name, layer_index)
             # One call, so one undo step without an undo group; an empty group
-            # would mark the image dirty when GIMP refuses the move.
-            self._check_ok(image.reorder_item(layer, None, new_position), "Moving the layer")
+            # would mark the image dirty when GIMP refuses the move. The layer
+            # stays in its own group, and new_position is its index there.
+            self._check_ok(image.reorder_item(layer, layer.get_parent(), new_position),
+                           "Moving the layer")
             Gimp.displays_flush()
             return {"status": "success", "results": {"status": "success"}}
         except Exception as e:
@@ -5102,9 +5113,19 @@ class MCPPlugin(Gimp.PlugIn):
             try:
 
                 # 1. Duplicate source layer to use as shadow base
-                shadow_layer = drawable.copy()
+                # Directly below the source, in the source's group: the
+                # position is an index within that group.
+                parent  = drawable.get_parent()
                 src_pos = image.get_item_position(drawable)
-                image.insert_layer(shadow_layer, None, src_pos + 1)
+                shadow_layer = drawable.copy()
+                try:
+                    self._check_ok(image.insert_layer(shadow_layer, parent, src_pos + 1),
+                                   "Inserting the shadow layer")
+                except Exception:
+                    # Never in the image, so free it here (after _check_ok has
+                    # read GIMP's error: delete() is a PDB call too).
+                    shadow_layer.delete()
+                    raise
                 try:
                     self._build_drop_shadow(image, shadow_layer, shadow_color,
                                             offset_x, offset_y, blur_radius, opacity)

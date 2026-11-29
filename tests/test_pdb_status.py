@@ -582,7 +582,7 @@ def main():
                                    get_height=lambda: 10,
                                    is_valid=lambda: True)
     plugin._resolve_layer = lambda image, name, index: types.SimpleNamespace(
-        copy=lambda: shadow, is_group=lambda: False)
+        copy=lambda: shadow, is_group=lambda: False, get_parent=lambda: None)
     scenario({})
     r = plugin._apply_drop_shadow({"blur_radius": 7.5})
     check("apply_drop_shadow falls back to the GEGL filter when plug-in-gauss is missing",

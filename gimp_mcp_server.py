@@ -1815,8 +1815,7 @@ def create_layer(
       above the highest if they are non-group layers with the same parent; at the
       top inside a selected group if the others are non-group layers directly
       inside it; otherwise, or with nothing selected, at the top of the image.
-      Other negative values are rejected. Prefer 0 or more: other tools can't find a
-      layer inside a group by layer_name.
+      Other negative values are rejected.
       The new layer becomes the selected layer. If the image has a floating
       selection (a user can make one in GIMP), anchor it first, with call_api:
       Gimp.floating_sel_anchor(image.get_floating_sel()). Until then the new layer
@@ -1849,10 +1848,11 @@ def duplicate_layer(
     layer_name: str | None = None,
     image_index: int = 0
 ) -> dict:
-    """Duplicate a layer and insert the copy above it.
+    """Duplicate a layer and insert the copy directly above it, in the same layer group.
 
     Parameters:
-    - layer_name: Name of the layer to duplicate; defaults to the selected layer, else the top layer
+    - layer_name: Name of the layer to duplicate, also inside a layer group; defaults to
+      the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
     Returns: {layer_name, layer_id}
@@ -1881,7 +1881,7 @@ def delete_layer(
     """Delete a layer from an image.
 
     Parameters:
-    - layer_name: Name of the layer to delete
+    - layer_name: Name of the layer to delete, also inside a layer group
     - layer_index: Position of the layer among the image's top-level layers, 0 = top
       (alternative to layer_name)
     - image_index: Target image index (default 0)
@@ -1918,7 +1918,7 @@ def rename_layer(
 
     Parameters:
     - new_name: New name for the layer
-    - old_name: Current name of the layer to rename
+    - old_name: Current name of the layer to rename, also inside a layer group
     - layer_index: Position of the layer among the image's top-level layers, 0 = top
       (alternative to old_name)
     - image_index: Target image index (default 0)
@@ -1954,8 +1954,9 @@ def set_layer_properties(
     """Set properties on an existing layer.
 
     Parameters:
-    - layer_name / layer_index: Identify the layer; layer_index is its position among the
-      image's top-level layers, 0 = top (defaults to the selected layer, else the top layer)
+    - layer_name / layer_index: Identify the layer; layer_name also finds layers inside
+      groups, and layer_index is its position among the image's top-level layers, 0 = top
+      (defaults to the selected layer, else the top layer)
     - opacity: New opacity 0-100 (omit to leave unchanged)
     - blend_mode: NORMAL, MULTIPLY, SCREEN, OVERLAY, DARKEN, LIGHTEN, DODGE, BURN,
       HARD_LIGHT, SOFT_LIGHT, DIFFERENCE, HUE, SATURATION, COLOR, LUMINOSITY, or
@@ -1992,18 +1993,17 @@ def reorder_layer(
     """Move a layer to a new stack position.
 
     Parameters:
-    - new_position: Target stack index among the image's top-level layers, counted
-      from the top: 0 = top, 1 = second from the top, and so on; a value past the
-      bottom moves the layer to the bottom, and a negative value moves it to the top.
-      A layer inside a layer group is moved out of the group.
+    - new_position: Target stack index among the layer's siblings, counted from the
+      top: 0 = top, 1 = second from the top, and so on; a value past the bottom moves
+      the layer to the bottom, and a negative value moves it to the top. A layer inside
+      a layer group stays in that group, and new_position is its index there.
     - layer_name / layer_index: Identify the layer (defaults to the selected layer;
-      if several are selected, any one of them, so select only one). Both find only
-      top-level layers. To move a grouped layer, select it and leave both out, e.g.
-      via call_api: image.set_selected_layers([layer]). A layer just made by
-      create_layer is already selected. But while the image has a floating
-      selection, that is always the selected layer, so leaving both out moves it.
-      Anchor it before calling create_layer: anchoring afterwards selects the layer
-      it was pasted on, not the new one.
+      if several are selected, any one of them, so select only one). layer_name also
+      finds layers inside groups; layer_index counts only the image's top-level
+      layers, 0 = top. A layer just made by create_layer is already selected. But
+      while the image has a floating selection, that is always the selected layer,
+      so leaving both out moves it. Anchor it before calling create_layer: anchoring
+      afterwards selects the layer it was pasted on, not the new one.
     - image_index: Target image index (default 0)
 
     Returns status dict.
