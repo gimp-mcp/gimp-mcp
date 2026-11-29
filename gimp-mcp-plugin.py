@@ -2953,8 +2953,8 @@ class MCPPlugin(Gimp.PlugIn):
                 image_index = self._index(image_index, "image_index")
                 targets = [(image_index, self._get_image(image_index))]
 
-            os.makedirs(output_dir, exist_ok=True)
-            exported = []
+            planned = []
+            destinations: dict[str, tuple[int, str]] = {}
             errors = []
 
             for idx, image in targets:
@@ -2963,7 +2963,36 @@ class MCPPlugin(Gimp.PlugIn):
                     raw_name = gio_file.get_basename().rsplit(".", 1)[0] if gio_file else f"image_{idx}"
                     filename = name_pattern.format(name=raw_name, index=idx) + f".{fmt}"
                     out_path = os.path.join(output_dir, filename)
-                    self._export_to_path(image, out_path, fmt, quality, True)
+                    # Collapse dot components as Gio.File.new_for_path does.
+                    absolute_path = os.path.abspath(out_path)
+                    directory, basename = os.path.split(absolute_path)
+                    # Leave filename aliases for the check immediately before writing.
+                    destination = os.path.join(os.path.realpath(directory), basename)
+                except Exception as ex:
+                    errors.append({"index": idx, "error": str(ex)})
+                    continue
+
+                source = (idx, raw_name)
+                if destination in destinations:
+                    return self._batch_export_collision(out_path, destinations[destination], source)
+                destinations[destination] = source
+                planned.append((idx, image, raw_name, out_path, absolute_path))
+
+            os.makedirs(output_dir, exist_ok=True)
+            exported = []
+            written_paths: dict[str, str] = {}
+            for idx, image, raw_name, out_path, absolute_path in planned:
+                try:
+                    previous_path = self._previous_export_path(absolute_path, written_paths)
+                    if previous_path is not None:
+                        errors.append({
+                            "index": idx,
+                            "error": f"Output path {out_path!r} refers to the same file as "
+                                     f"{previous_path!r}, already written by this batch.",
+                        })
+                        continue
+                    self._export_to_path(image, absolute_path, fmt, quality, True)
+                    written_paths[absolute_path] = out_path
                     exported.append({
                         "file_path": out_path,
                         "name": raw_name,
@@ -2973,6 +3002,7 @@ class MCPPlugin(Gimp.PlugIn):
                 except Exception as ex:
                     errors.append({"index": idx, "error": str(ex)})
 
+            errors.sort(key=lambda error: error["index"])
             # Some images exported is a success that lists the others in
             # errors; none at all is an error (it used to be a success too).
             if not exported:
@@ -2984,6 +3014,33 @@ class MCPPlugin(Gimp.PlugIn):
             }
         except Exception as e:
             return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}
+
+    @staticmethod
+    def _batch_export_collision(
+        path: str, first: tuple[int, str], second: tuple[int, str],
+    ) -> dict[str, str]:
+        """Reports the images that share an export destination."""
+        first_idx, first_name = first
+        second_idx, second_name = second
+        return {
+            "status": "error",
+            "error": f"Output path {path!r} is shared by image {first_idx} ({first_name!r}) "
+                     f"and image {second_idx} ({second_name!r}). "
+                     "Choose distinct destinations, for example with {index} in name_pattern.",
+        }
+
+    @staticmethod
+    def _previous_export_path(path: str, written_paths: dict[str, str]) -> str | None:
+        """Finds the reported path of an earlier export that shares this file."""
+        if not os.path.exists(path):
+            return None
+        for written_path, reported_path in written_paths.items():
+            try:
+                if os.path.samefile(path, written_path):
+                    return reported_path
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+        return None
 
     # =========================================================================
     # CATEGORY 2 — Image Adjustments

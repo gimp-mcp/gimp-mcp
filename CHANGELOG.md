@@ -14,6 +14,10 @@ right command when the versions differ.
 ## [Unreleased]
 
 ### Fixed
+- `batch_export` rejects duplicate output names in the same resolved directory
+  before writing files. Include `{index}` in `name_pattern` to give same-named
+  images distinct paths. If a destination refers to a file already written
+  by the batch, the later export is skipped and reported as an error (#161).
 - Tools that take a `layer_name` now find layers inside layer groups; before, they
   answered `Layer '<name>' not found`. `layer_index` still counts only the image's
   top-level layers.
