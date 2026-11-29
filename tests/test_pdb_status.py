@@ -19,6 +19,8 @@ import os
 import sys
 import tempfile
 import types
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.join(HERE, os.pardir, "gimp-mcp-plugin.py")
@@ -229,6 +231,11 @@ class FakeImage:
 
     def get_item_position(self, item):
         return 0
+
+
+class UnnamedImage(FakeImage):
+    def get_file(self) -> None:
+        return None
 
 
 class LayerlessImage(FakeImage):
@@ -1037,6 +1044,38 @@ def main():
     r = plugin._export_image({"file_path": os.path.join(out_dir, "x.gif"), "format": "gif"})
     check("export_image reports an error for an unsupported format",
           None if r["status"] == "error" and "Unsupported export format" in r["error"] else f"got {r}")
+
+    for kind, link in (("symlink", os.symlink), ("hardlink", os.link)):
+        with tempfile.TemporaryDirectory() as batch_dir:
+            first = Path(batch_dir) / "image_0.png"
+            second = Path(batch_dir) / "image_1.png"
+            first.write_bytes(b"old export")
+            try:
+                link(first, second)
+            except (NotImplementedError, OSError) as exc:
+                print(f"SKIP: cannot create {kind}: {exc}")
+                continue
+            images = [UnnamedImage(), UnnamedImage()]
+
+            def write_export(image: UnnamedImage, path: str, _fmt: str, _quality: int,
+                             _flatten: bool) -> int:
+                return Path(path).write_bytes(b"first" if image is images[0] else b"second")
+
+            with (
+                patch.object(mod.Gimp, "get_images", return_value=images),
+                patch.object(plugin, "_export_to_path", side_effect=write_export) as writer,
+            ):
+                r = plugin._batch_export({"output_dir": batch_dir})
+
+            result = r.get("results", {})
+            errors = result.get("errors", [])
+            check(f"batch_export skips a {kind} to the first export and preserves its contents",
+                  None if r["status"] == "success" and result.get("count") == 1
+                  and [item["file_path"] for item in result["exported"]] == [str(first)]
+                  and len(errors) == 1 and errors[0]["index"] == 1
+                  and all(repr(str(path)) in errors[0]["error"] for path in (first, second))
+                  and writer.call_count == 1 and first.read_bytes() == second.read_bytes() == b"first"
+                  else f"got {r}, export calls {writer.call_args_list}")
 
     print(f"\n{'FAILED' if failures else 'PASSED'}: {len(failures)} failure(s)")
     return 1 if failures else 0

@@ -945,12 +945,11 @@ def batch_export(
     - count: number of files written
     - errors: list of {index, error} for images that failed to export
     When no image could be exported, the call fails with each image's error instead.
-    If name_pattern uses fields other than {name} and {index}, or two images share
-    an output destination, including via symbolic or hard links, the batch stops before
-    writing export files. ASCII case variants and canonically equivalent Unicode
-    spellings also conflict if the output filesystem treats them as the same path.
-    Include {index} to give same-named images distinct paths.
-    A successful export can replace an existing file.
+    An invalid name_pattern or duplicate output names in the same resolved
+    directory stop the batch before any files are written. Include {index} to
+    give same-named images distinct paths.
+    If a destination refers to a file already written by this batch, the later
+    export is skipped and reported in errors. Other existing files can be replaced.
     """
     try:
         params: dict = {

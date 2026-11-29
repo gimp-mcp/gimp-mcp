@@ -12,10 +12,8 @@ success). Checks that:
 - one image failing among others still succeeds, listing it in errors.
 - two source files with the same base name are rejected before any writes.
 - {index} produces distinct paths and allows overwriting an existing export.
-- case-only names follow the case rule on the test output filesystem.
-- aliases to the same output directory are rejected before overwriting a file.
-- symbolic and hard links to a shared output file are rejected before writing.
-- Unicode normalization variants follow the output filesystem's lookup rules.
+- for symlinked and hard-linked filenames, the first export survives and
+  the later one is skipped with an error naming both paths.
 
 The last checks export every open image, so they run only when the test's own
 two images are the only ones open (it prints SKIP otherwise); the files go to
@@ -102,7 +100,10 @@ def check_duplicate_names(out_dir, made):
            f'Gio.File.new_for_path({str(path)!r}))')
         check(py(f'print({var} is not None)') == 'True', 'could not load the source image', path)
         made.append(var)
-    indices = [index(var) for var, _, _ in fixtures]
+    py('_BE_JPEG.scale(12, 10)')
+    indices = sorted(index(var) for var, _, _ in fixtures)
+    widths = [int(py(f'print(Gimp.get_images()[{idx}].get_width())')) for idx in indices]
+    check(widths[0] != widths[1], 'the source images should have distinct widths', widths)
 
     target = Path(out_dir) / 'duplicate'
     r = cmd('batch_export', {'output_dir': str(target)})
@@ -129,98 +130,16 @@ def check_duplicate_names(out_dir, made):
           'both destinations should contain new PNG exports', files(target))
     print('PASS: unique destinations export both images and replace existing files')
 
-    check_aliased_directories(Path(out_dir), indices)
-    check_linked_destinations(Path(out_dir), indices)
-
-    uppercase_source = source / 'c' / 'PHOTO.jpg'
-    uppercase_source.parent.mkdir()
-    shutil.copyfile(fixtures[1][1], uppercase_source)
-    py('_BE_JPEG.delete()',
-       '_BE_JPEG = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, '
-       f'Gio.File.new_for_path({str(uppercase_source)!r}))')
-    check(py('print(_BE_JPEG is not None)') == 'True', 'could not load the uppercase source')
-    check_case_variant_names(Path(out_dir))
-    check_case_variant_directories(Path(out_dir))
-    check_normalization_variants(Path(out_dir), fixtures)
+    check_linked_destinations(Path(out_dir), indices, widths[0])
 
 
-def check_aliased_directories(out_dir, indices):
-    """Checks collision detection for name patterns containing a directory."""
-    output = out_dir / 'subdirectories'
-    first, second = (output / str(idx) for idx in indices)
-    first.mkdir(parents=True)
-    second.mkdir()
-    params = {'output_dir': str(output), 'name_pattern': '{index}/export'}
-    r = cmd('batch_export', params)
-    check(r.get('status') == 'success' and r['results']['count'] == 2,
-          'distinct subdirectories did not both export', r)
-    expected = {first / 'export.png', second / 'export.png'}
-    check({Path(item['file_path']) for item in r['results']['exported']} == expected
-          and all(path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n') for path in expected),
-          'both subdirectories should contain PNG exports', r)
-
-    (second / 'export.png').unlink()
-    second.rmdir()
-    try:
-        second.symlink_to(first, target_is_directory=True)
-    except (NotImplementedError, OSError) as exc:
-        print(f'SKIP: cannot create directory symlink: {exc}')
-        return
-    existing = first / 'export.png'
-    existing.write_bytes(b'old export')
-    r = cmd('batch_export', params)
-    error = r.get('error', '')
-    check(r.get('status') == 'error' and 'export.png' in error
-          and all(f"image {idx} ('photo')" in error for idx in indices),
-          'aliased subdirectories were not rejected', r)
-    check(existing.read_bytes() == b'old export' and set(first.iterdir()) == {existing},
-          'the rejected export changed files in the aliased directory', files(first))
-    print('PASS: directory aliases collide without changing the existing export')
-
-
-def check_case_variant_names(out_dir):
-    """Checks the same export against the actual filesystem's case behaviour."""
-    marker = out_dir / 'Case-Marker'
-    marker.touch()
-    case_insensitive = (out_dir / 'CASE-MARKER').exists()
-    marker.unlink()
-
-    before = set(out_dir.iterdir())
-    target = out_dir / 'case-variants'
-    r = cmd('batch_export', {'output_dir': str(target)})
-    if case_insensitive:
-        error = r.get('error', '')
-        check(r.get('status') == 'error' and "('photo')" in error and "('PHOTO')" in error,
-              'case-only names were not rejected on the case-insensitive filesystem', r)
-        check(set(out_dir.iterdir()) == before, 'the rejected batch left files behind', files(out_dir))
-        target.mkdir()
-        existing = target / 'photo.png'
-        existing.write_bytes(b'old export')
-        r = cmd('batch_export', {'output_dir': str(target)})
-        check(r.get('status') == 'error' and set(target.iterdir()) == {existing}
-              and existing.read_bytes() == b'old export',
-              'case-only conflicts changed an existing output directory', r)
-        print('PASS: case-insensitive output rejects case-only conflicts without leaving files')
-    else:
-        check(r.get('status') == 'success' and r['results']['count'] == 2,
-              'case-only names were rejected on the case-sensitive filesystem', r)
-        check(set(files(target)) == {'photo.png', 'PHOTO.png'}, 'case variants were not written',
-              files(target))
-        check(set(out_dir.iterdir()) == before | {target}, 'the batch left probe files behind',
-              files(out_dir))
-        print('PASS: case-sensitive output keeps case-only destinations separate')
-
-
-def check_linked_destinations(out_dir, indices):
-    """Checks that links to the same destination cannot cause two exports."""
-    for kind in ('symlink', 'dangling-symlink', 'hardlink'):
+def check_linked_destinations(out_dir: Path, indices: list[int], first_width: int) -> None:
+    """Checks that the first PNG survives when two destinations share a file."""
+    for kind in ('symlink', 'hardlink'):
         output = out_dir / kind
         output.mkdir()
         first, second = (output / f'photo_{idx}.png' for idx in indices)
-        expected = {second}
-        if kind != 'dangling-symlink':
-            first.write_bytes(b'old export')
-            expected.add(first)
+        first.write_bytes(b'old export')
         try:
             if kind == 'hardlink':
                 second.hardlink_to(first)
@@ -231,95 +150,21 @@ def check_linked_destinations(out_dir, indices):
             continue
 
         r = cmd('batch_export', {'output_dir': str(output), 'name_pattern': '{name}_{index}'})
-        error = r.get('error', '')
-        check(r.get('status') == 'error'
-              and all(f"image {idx} ('photo')" in error for idx in indices),
-              f'{kind} destinations were not rejected', r)
-        check(set(output.iterdir()) == expected,
-              f'conflicting {kind} destinations changed the file listing', files(output))
-        if kind != 'dangling-symlink':
-            check(first.read_bytes() == second.read_bytes() == b'old export'
-                  and first.samefile(second),
-                  f'conflicting {kind} destinations changed the existing export')
-        else:
-            check(second.is_symlink() and second.readlink() == Path(first.name),
-                  'the rejected batch changed the dangling symlink')
-        print(f'PASS: {kind} destinations collide without writing files')
-
-
-def check_case_variant_directories(out_dir):
-    """Checks identical filenames in parents whose spellings differ only in case."""
-    output = out_dir / 'case-directories'
-    first, second = output / 'photo', output / 'PHOTO'
-    first.mkdir(parents=True)
-    if second.exists():
-        for pattern in ('{name}/export', '{name}/{name}'):
-            r = cmd('batch_export', {'output_dir': str(output), 'name_pattern': pattern})
-            error = r.get('error', '')
-            check(r.get('status') == 'error' and "('photo')" in error and "('PHOTO')" in error,
-                  f'case-aliased directories were not rejected for {pattern}', r)
-        check(files(first) == [], 'the rejected batch wrote files in the aliased directory',
-              files(first))
-        new_dir = output / 'fresh' / 'photo'
-        r = cmd('batch_export', {'output_dir': str(new_dir), 'name_pattern': '../{name}/export'})
-        error = r.get('error', '')
-        check(r.get('status') == 'error' and "('photo')" in error and "('PHOTO')" in error,
-              'case-aliased directories were not rejected before directory creation', r)
-        check(not new_dir.parent.exists(), 'the rejected batch created output directories')
-        print('PASS: case-aliased directories collide before the first export')
-        return
-
-    second.mkdir()
-    r = cmd('batch_export', {'output_dir': str(output), 'name_pattern': '{name}/export'})
-    check(r.get('status') == 'success' and r['results']['count'] == 2,
-          'distinct case-only directories did not both export', r)
-    expected = {first / 'export.png', second / 'export.png'}
-    check({Path(item['file_path']) for item in r['results']['exported']} == expected
-          and all(path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n') for path in expected),
-          'case-only directories did not each receive a PNG export', r)
-    print('PASS: distinct case-only directories both receive an export')
-
-
-def check_normalization_variants(out_dir, fixtures):
-    """Checks canonical equivalents with and without an ASCII case difference."""
-    examples = (
-        ('normalization', ('\u00e9', 'e\u0301')),
-        ('normalization-and-case', ('A-\u00e9', 'a-e\u0301')),
-    )
-    for test_name, names in examples:
-        for (var, src, _), name in zip(fixtures, names):
-            path = src.with_name(name + src.suffix)
-            shutil.copyfile(src, path)
-            py(f'{var}.delete()',
-               f'{var} = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, '
-               f'Gio.File.new_for_path({str(path)!r}))')
-            check(py(f'print({var}.get_file().get_basename() == {path.name!r})') == 'True',
-                  'GIMP did not retain the source name', path)
-
-        first_name, second_name = (f'{name}.png' for name in names)
-        with tempfile.TemporaryDirectory(dir=out_dir) as probe:
-            (Path(probe) / first_name).touch()
-            alias = (Path(probe) / second_name).exists()
-        before = set(out_dir.iterdir())
-        target = out_dir / test_name
-        r = cmd('batch_export', {'output_dir': str(target)})
-        if alias:
-            error = r.get('error', '')
-            check(r.get('status') == 'error' and all(repr(name) in error for name in names),
-                  f'{test_name} aliases were not rejected', r)
-            check(set(out_dir.iterdir()) == before,
-                  f'a rejected {test_name} export left files or directories behind', files(out_dir))
-        else:
-            first, second = target / first_name, target / second_name
-            check(r.get('status') == 'success' and r['results']['count'] == 2
-                  and len(files(target)) == 2
-                  and all(path.is_file() and path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
-                          for path in (first, second))
-                  and not first.samefile(second),
-                  f'distinct {test_name} outputs did not both export', r)
-            check(set(out_dir.iterdir()) == before | {target},
-                  f'a successful {test_name} export left probe files behind', files(out_dir))
-        print(f'PASS: {test_name} variants follow the output filesystem')
+        check(r.get('status') == 'success', f'{kind} prevented the first export', r)
+        result = r['results']
+        check(result['count'] == 1
+              and [item['file_path'] for item in result['exported']] == [str(first)],
+              f'{kind} did not leave exactly the first export in the result', result)
+        errors = result['errors']
+        check(len(errors) == 1 and errors[0]['index'] == indices[1]
+              and all(repr(str(path)) in errors[0]['error'] for path in (first, second)),
+              f'{kind} did not report the second export and both paths', errors)
+        png_header = first.read_bytes()[:24]
+        check(png_header.startswith(b'\x89PNG\r\n\x1a\n')
+              and int.from_bytes(png_header[16:20], 'big') == first_width
+              and first.samefile(second),
+              f'{kind} did not preserve the first PNG')
+        print(f'PASS: {kind} skips the second export and preserves the first PNG')
 
 
 def main():
