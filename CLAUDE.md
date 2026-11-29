@@ -78,14 +78,18 @@ There is no build step.
   need a running GIMP with the MCP server (`GIMP_MCP_PORT` selects the port), as does
   `run_tests.py` at the repo root (hardcoded port 9877). `tests/test_add_text_metadata.py`
   and `tests/test_pixel_color_srgb.py` also connect to 9877, despite having no `_live` suffix.
-  To run every offline test (and none of those three):
+  So does `tests/continuous_edit_test/continuous_edit_test.py`, which first deletes every
+  image open in that GIMP, unsaved work included: save and close your images before
+  running it.
+  To run every offline test (and none of those live ones):
   ```bash
   for f in tests/test_*.py; do case "$f" in *_live.py|*test_add_text_metadata.py|*test_pixel_color_srgb.py) continue;; esac; uv run python "$f" >/dev/null 2>&1 || echo "FAIL $f"; done
   ```
-  With a Snap GIMP, run live tests with `TMPDIR` set to a directory under your home (e.g.
-  `TMPDIR=~/tmp`): Snap GIMP has a private `/tmp`, so files the tests pass through it are
-  not found (`test_bitmap_composite_live.py` and `test_sprite_sheet_edit_text_live.py` fail
-  without it).
+  With a Snap GIMP, run live tests with `TMPDIR` set to an existing directory under your
+  home (e.g. `mkdir -p ~/tmp`, then `TMPDIR=~/tmp`; if it doesn't exist, Python silently
+  falls back to `/tmp`): Snap GIMP has a private `/tmp`, so files the tests pass through it
+  are not found (`test_bitmap_composite_live.py` and `test_sprite_sheet_edit_text_live.py`
+  fail without it).
   New offline tests can load the plugin without GIMP through `install_gi_stub()` and
   `load_plugin()` from `tests/test_pdb_status.py`, as `tests/test_grouped_layers.py` and
   `tests/test_layer_undo_groups.py` do.
