@@ -86,10 +86,11 @@ There is no build step.
   for f in tests/test_*.py; do case "$f" in *_live.py|*test_add_text_metadata.py|*test_pixel_color_srgb.py) continue;; esac; uv run python "$f" >/dev/null 2>&1 || echo "FAIL $f"; done
   ```
   With a Snap GIMP, run live tests with `TMPDIR` set to an existing directory under your
-  home (e.g. `mkdir -p ~/tmp`, then `TMPDIR=~/tmp`; if it doesn't exist, Python silently
-  falls back to `/tmp`): Snap GIMP has a private `/tmp`, so files the tests pass through it
-  are not found (`test_bitmap_composite_live.py` and `test_sprite_sheet_edit_text_live.py`
-  fail without it).
+  home, e.g. `mkdir -p ~/tmp`, then
+  `TMPDIR=~/tmp uv run python tests/test_bitmap_composite_live.py` (if the directory doesn't
+  exist, Python silently falls back to `/tmp`). Snap GIMP has a private `/tmp`, so files the
+  tests pass through it are not found (`test_bitmap_composite_live.py` and
+  `test_sprite_sheet_edit_text_live.py` fail without it).
   New offline tests can load the plugin without GIMP through `install_gi_stub()` and
   `load_plugin()` from `tests/test_pdb_status.py`, as `tests/test_grouped_layers.py` and
   `tests/test_layer_undo_groups.py` do.
