@@ -91,6 +91,29 @@ uvx gimp-mcp-plugin@X.Y.Z install-plugin
 Restart your MCP client so it starts the new server, and restart GIMP so it loads the new
 plugin. If only one of them restarts, `check_server` reports a version mismatch.
 
+## 6. Create the GitHub Release
+
+Once PyPI has the new version, create a GitHub Release for the tag, so the version shows up
+on the repo page and anyone watching the repo's releases is notified. The Release is public,
+so read the notes before you create it. Its notes are the version's `CHANGELOG.md` section
+plus upgrade instructions and a compare link (set `v` and `prev`):
+
+```bash
+v=X.Y.Z prev=X.Y.W
+notes=$(mktemp)
+{ awk -v h="## [$v]" 'index($0, h) == 1 {f = 1; next} /^## \[/ {f = 0} f' CHANGELOG.md
+  printf '### Upgrading\nRestart your MCP client so it starts the new server, then run `uvx gimp-mcp-plugin@latest install-plugin` and restart GIMP. The plugin and server versions must match.\n\n'
+  printf '**Full changelog:** https://github.com/gimp-mcp/gimp-mcp/compare/v%s...v%s\n' "$prev" "$v"
+} > "$notes"
+cat "$notes"
+gh release create "v$v" --repo gimp-mcp/gimp-mcp --title "v$v" --verify-tag --notes-file "$notes"
+```
+
+`--verify-tag` makes the command fail if the tag isn't on GitHub yet, instead of creating the
+tag from `main`. The newest Release is marked as Latest automatically.
+[v0.6.1](https://github.com/gimp-mcp/gimp-mcp/releases/tag/v0.6.1) is the first one; earlier
+versions have tags but no Release.
+
 ## If something goes wrong
 
 PyPI never accepts the same version number twice, even after you delete a release. To fix a bad
