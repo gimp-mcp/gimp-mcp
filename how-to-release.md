@@ -106,6 +106,11 @@ notes=$(mktemp)
   printf '**Full changelog:** https://github.com/gimp-mcp/gimp-mcp/compare/v%s...v%s\n' "$prev" "$v"
 } > "$notes"
 cat "$notes"
+```
+
+Read the notes, and edit `$notes` if anything needs changing. Then, in the same shell:
+
+```bash
 gh release create "v$v" --repo gimp-mcp/gimp-mcp --title "v$v" --verify-tag --notes-file "$notes"
 ```
 
