@@ -5,9 +5,10 @@ Checks, with fake filters and property specs, that:
   booleans, choices, GIMP enums, colors, text), and a bad one changes nothing;
 - operation names are normalized, and blend modes, internal operations and
   operations needing a second input are refused;
-- edit_filter sets the filter's current blend mode and opacity again before
-  update(), which would otherwise reset them for a filter this process didn't
-  create, and checks everything before it changes anything;
+- edit_filter sets the filter's current settings, blend mode and opacity again
+  before update(), which would otherwise send stale or default values back to
+  GIMP, and checks everything before it changes anything; current settings are
+  read from a copy of the layer;
 - add_filter deletes a filter GIMP didn't add, and grows the layer before adding;
 - merge_filters merges with merge_filters(), never merge_filter() on a filter in
   the stack (which leaves GIMP 3.2.8 to crash on the next merge).
@@ -89,12 +90,28 @@ class LiveFilterTests(unittest.TestCase):
             self.assertEqual(self.value(spec, "square"), "square")
             self.assertRaisesRegex(ValueError, "circle, square", self.value, spec, "blob")
 
-    def test_gimp_enums_take_names_and_become_members(self):
+    def test_gimp_enums_take_names_and_become_members_of_gimps_class(self):
         red = types.SimpleNamespace(value_nick="red")
-        spec = pspec("GParamEnum", "GimpHueRange", enum_class=types.SimpleNamespace(
-            __enum_values__={0: types.SimpleNamespace(value_nick="all"), 1: red}))
-        self.assertIs(self.value(spec, "red"), red)
-        self.assertRaisesRegex(ValueError, "all, red", self.value, spec, "pink")
+        hue_range = types.SimpleNamespace(
+            __gtype__=types.SimpleNamespace(name="GimpHueRange"),
+            __enum_values__={0: types.SimpleNamespace(value_nick="all"), 1: red})
+
+        class Spec:
+            __gtype__ = types.SimpleNamespace(name="GParamEnum")
+            value_type = types.SimpleNamespace(name="GimpHueRange")
+
+            @property
+            def enum_class(self):
+                # PyGObject frees the class it makes here (see _enum_class).
+                raise AssertionError("pspec.enum_class was used")
+
+        with patch.object(self.module.Gimp, "HueRange", hue_range, create=True):
+            self.assertIs(self.value(Spec(), "red"), red)
+            self.assertRaisesRegex(ValueError, "all, red", self.value, Spec(), "pink")
+        # An enum GIMP has no class for can't be set.
+        other = pspec("GParamEnum", "GeglSomething")
+        self.assertIsNone(self.plugin._pspec_kind(other))
+        self.assertRaisesRegex(ValueError, "call_api", self.value, other, "x")
 
     def test_colors_take_the_tools_color_formats(self):
         spec = pspec("GimpParamColor", "GeglColor")
@@ -149,11 +166,15 @@ class LiveFilterTests(unittest.TestCase):
             "std-dev-x": pspec("GParamDouble", minimum=0.0, maximum=1500.0)}.get
         layer.get_lock_content.return_value = False
         layer.get_parent.return_value = None
+        filtr.get_id.return_value = 7
         self.plugin._find_filter = Mock(return_value=(image, layer, filtr))
         self.plugin._filter_info = Mock(return_value={"id": 7})
+        # GIMP's current values, which the process's cached config may lack.
+        self.plugin._current_settings = Mock(
+            return_value={7: {"std-dev-x": 6.0, "std-dev-y": 20.0}})
         return calls, config
 
-    def test_edit_filter_keeps_the_current_blend_mode_and_opacity(self):
+    def test_edit_filter_keeps_the_current_settings_blend_mode_and_opacity(self):
         calls, config = self.edit_setup()
         result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
         self.assertEqual(result["status"], "success", result)
@@ -162,12 +183,34 @@ class LiveFilterTests(unittest.TestCase):
             "filter.set_opacity", "filter.update", "filter.get_config().set_property")]
         self.assertEqual(changes, [
             call.image.undo_group_start(),
+            call.filter.get_config().set_property("std-dev-x", 6.0),
+            call.filter.get_config().set_property("std-dev-y", 20.0),
             call.filter.get_config().set_property("std-dev-x", 12.0),
             call.filter.set_blend_mode("SCREEN"),
             call.filter.set_opacity(0.3),
             call.filter.update(),
             call.image.undo_group_end(),
         ])
+
+    def test_current_settings_read_a_copy_of_the_layer(self):
+        layer, fresh = Mock(), Mock()
+        stale = Mock()
+        stale.get_id.return_value = 7
+        layer.get_filters.return_value = [stale]
+        copy = layer.copy.return_value
+        copy.get_filters.return_value = [fresh]
+        y = pspec("GParamDouble")
+        y.name = "std-dev-y"
+        fresh.get_config.return_value.list_properties.return_value = [y]
+        fresh.get_config.return_value.get_property.return_value = 20.0
+        self.assertEqual(self.plugin._current_settings(layer), {7: {"std-dev-y": 20.0}})
+        stale.get_config.assert_not_called()
+        copy.delete.assert_called_once_with()
+        # A copy whose filters don't line up is an error, and is still deleted.
+        copy.reset_mock()
+        copy.get_filters.return_value = []
+        self.assertRaises(RuntimeError, self.plugin._current_settings, layer)
+        copy.delete.assert_called_once_with()
 
     def test_edit_filter_sets_new_blend_mode_and_opacity(self):
         calls, config = self.edit_setup()
@@ -220,6 +263,7 @@ class LiveFilterTests(unittest.TestCase):
         self.plugin._get_image = Mock(return_value=image)
         self.plugin._resolve_layer = Mock(return_value=layer)
         self.plugin._filter_info = Mock(return_value={"id": 5})
+        self.plugin._current_settings = Mock(return_value={5: {}})
         self.plugin._grow_to_image = Mock(side_effect=lambda *a: calls.grow() or True)
         return calls
 

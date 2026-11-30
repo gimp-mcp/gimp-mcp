@@ -2758,6 +2758,24 @@ class MCPPlugin(Gimp.PlugIn):
         return op
 
     @staticmethod
+    def _enum_class(pspec):
+        """GIMP's Python class for an enum property (Gimp.HueRange, ...), or None.
+
+        Never pspec.enum_class: for an enum whose class isn't loaded yet,
+        PyGObject makes a class there and registers it for the enum's GType,
+        then frees it while the registry still points to it. The next use of
+        that enum (Gimp.HueRange in adjust_hue_saturation, a property value)
+        then reads freed memory: a wrong type, or a crash of the plug-in.
+        Loading GIMP's own class first registers that one, which stays alive.
+        """
+        name = pspec.value_type.name
+        if not name.startswith("Gimp"):
+            return None
+        cls = getattr(Gimp, name[len("Gimp"):], None)
+        gtype = getattr(cls, "__gtype__", None)
+        return cls if gtype is not None and gtype.name == name else None
+
+    @staticmethod
     def _pspec_kind(pspec):
         """What kind of value a filter property takes, or None if the tools can't set it.
 
@@ -2765,6 +2783,8 @@ class MCPPlugin(Gimp.PlugIn):
         or "text". Curves, buffers, drawables and the like are left to call_api.
         """
         gtype = pspec.__gtype__.name
+        if gtype == "GParamEnum":
+            return "choice" if MCPPlugin._enum_class(pspec) is not None else None
         if gtype in ("GParamDouble", "GParamFloat"):
             return "number"
         if gtype in ("GParamInt", "GParamUInt", "GParamInt64", "GParamUInt64",
@@ -2772,7 +2792,7 @@ class MCPPlugin(Gimp.PlugIn):
             return "integer"
         if gtype == "GParamBoolean":
             return "boolean"
-        if gtype in ("GimpParamChoice", "GParamEnum"):
+        if gtype == "GimpParamChoice":
             return "choice"
         if gtype == "GimpParamColor" or pspec.value_type.name == "GeglColor":
             return "color"
@@ -2789,7 +2809,8 @@ class MCPPlugin(Gimp.PlugIn):
         a GimpParamChoice pspec to libgimp; then there is no list to check.
         """
         if pspec.__gtype__.name == "GParamEnum":
-            return [member.value_nick for member in pspec.enum_class.__enum_values__.values()]
+            cls = MCPPlugin._enum_class(pspec)
+            return [member.value_nick for member in cls.__enum_values__.values()] if cls else None
         try:
             return list(Gimp.param_spec_choice_get_choice(pspec).list_nicks())
         except (TypeError, AttributeError):
@@ -2823,7 +2844,7 @@ class MCPPlugin(Gimp.PlugIn):
             if not isinstance(value, str) or (choices is not None and value not in choices):
                 raise ValueError(f"{where}={value!r} is not one of: {', '.join(choices or [])}")
             if pspec.__gtype__.name == "GParamEnum":
-                return next(member for member in pspec.enum_class.__enum_values__.values()
+                return next(member for member in self._enum_class(pspec).__enum_values__.values()
                             if member.value_nick == value)
             return value
         if kind == "color":
@@ -2875,13 +2896,45 @@ class MCPPlugin(Gimp.PlugIn):
             return value
         return None
 
-    def _filter_info(self, filtr):
-        """A live filter as list_filters reports it."""
+    @staticmethod
+    def _current_settings(layer):
+        """{filter id: {property: value}} for layer's filters, as GIMP has them now.
+
+        libgimp reads a filter's config from GIMP once per plug-in process and
+        then keeps it: a change made since in GIMP, or by another plug-in, is
+        missing from filter.get_config(), and update() would send the old
+        values back. A copy of the layer (never added to the image) gets new
+        filters, whose configs are read fresh.
+        """
+        filters = layer.get_filters()
+        if not filters:
+            return {}
+        copy = layer.copy()
+        try:
+            copies = copy.get_filters()
+            if len(copies) != len(filters):
+                raise RuntimeError(f"Could not read the filters of {layer.get_name()!r}")
+            settings = {}
+            for filtr, fresh in zip(filters, copies):
+                config = fresh.get_config()
+                # An enum value is read only once GIMP's class for it is
+                # loaded; see _enum_class.
+                settings[filtr.get_id()] = {
+                    pspec.name: config.get_property(pspec.name)
+                    for pspec in config.list_properties()
+                    if pspec.__gtype__.name != "GParamEnum"
+                    or MCPPlugin._enum_class(pspec) is not None}
+            return settings
+        finally:
+            copy.delete()
+
+    def _filter_info(self, filtr, settings):
+        """A live filter as list_filters reports it; settings from _current_settings()."""
         config = filtr.get_config()
         properties = {}
         for pspec in config.list_properties():
-            if self._pspec_kind(pspec) is not None:
-                properties[pspec.name] = self._filter_json(config.get_property(pspec.name))
+            if self._pspec_kind(pspec) is not None and pspec.name in settings:
+                properties[pspec.name] = self._filter_json(settings[pspec.name])
         return {
             "id":         filtr.get_id(),
             "name":       filtr.get_name(),
@@ -2999,7 +3052,7 @@ class MCPPlugin(Gimp.PlugIn):
                     filtr.delete()
                 raise
             Gimp.displays_flush()
-            info = self._filter_info(filtr)
+            info = self._filter_info(filtr, self._current_settings(layer)[filtr.get_id()])
             info.update({"status": "success", "layer_name": layer.get_name(),
                          "layer_grown": grown})
             return {"status": "success", "results": info}
@@ -3011,7 +3064,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image = self._get_image(self._index(params.get("image_index", 0), "image_index"))
             layer = self._resolve_layer(image, params.get("layer_name", None), None)
-            filters = [self._filter_info(f) for f in layer.get_filters()]
+            settings = self._current_settings(layer)
+            filters = [self._filter_info(f, settings[f.get_id()]) for f in layer.get_filters()]
             return {"status": "success", "results": {
                 "layer_name": layer.get_name(), "filters": filters, "count": len(filters)}}
         except Exception as e:
@@ -3033,12 +3087,20 @@ class MCPPlugin(Gimp.PlugIn):
             config = filtr.get_config()
             values = self._filter_values(op_name, config, params.get("properties"))
             if not values and mode is None and opacity is None and visible is None:
-                return {"status": "success", "results": dict(self._filter_info(filtr),
+                current = self._current_settings(layer)[filtr.get_id()]
+                return {"status": "success", "results": dict(self._filter_info(filtr, current),
                                                              status="success")}
             self._check_filters_unlocked(layer)
+            # Read before the undo group, so a failure leaves the image unchanged.
+            current = self._current_settings(layer)[filtr.get_id()]
             image.undo_group_start()
             try:
                 if values or mode is not None or opacity is not None:
+                    # update() sends every property this process holds, which
+                    # can be out of date (see _current_settings): bring them
+                    # all up to date, then apply the changes.
+                    for key, value in current.items():
+                        config.set_property(key, value)
                     for key, value in values:
                         config.set_property(key, value)
                     # update() sends the blend mode and opacity this process
@@ -3054,7 +3116,8 @@ class MCPPlugin(Gimp.PlugIn):
             finally:
                 image.undo_group_end()
             Gimp.displays_flush()
-            return {"status": "success", "results": dict(self._filter_info(filtr),
+            current = self._current_settings(layer)[filtr.get_id()]
+            return {"status": "success", "results": dict(self._filter_info(filtr, current),
                                                          status="success")}
         except Exception as e:
             return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}

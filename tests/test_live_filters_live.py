@@ -99,6 +99,7 @@ def main():
     try:
         py("import json",
            "from gi.repository import Gegl",
+           "_lf_loaded = None",
            "_lf_img = Gimp.Image.new(120, 80, Gimp.ImageBaseType.RGB)",
            "def _lf_layer(name, parent=None, w=120, h=80):\n"
            "    _l = Gimp.Layer.new(_lf_img, name, w, h, Gimp.ImageType.RGBA_IMAGE,"
@@ -182,8 +183,28 @@ def main():
                    image=False), "edit_filter on a filter loaded from XCF")
         check(e['properties']['std-dev-x'] == 3.0 and e['blend_mode'] == 'SCREEN'
               and e['opacity'] == 30.0, "edit_filter reset a loaded filter's blend mode", e)
-        py("_lf_loaded.delete()")
+        py("_lf_loaded.delete()", "_lf_loaded = None")
         print("PASS: edit_filter keeps a loaded filter's blend mode and opacity")
+
+        # A change made outside this plug-in process (in GIMP, or here by another
+        # plug-in) is reported, and kept by an edit of another property.
+        script = ("import gi\ngi.require_version('Gimp', '3.0')\nfrom gi.repository import Gimp\n"
+                  f"f = Gimp.DrawableFilter.get_by_id({blur_id})\n"
+                  "f.set_blend_mode(f.get_blend_mode()); f.set_opacity(f.get_opacity())\n"
+                  "f.get_config().set_property('std-dev-y', 20.0); f.update()\n")
+        check(py("_lf_p = Gimp.get_pdb().lookup_procedure('python-fu-eval')",
+                 "_lf_c = _lf_p.create_config()",
+                 "_lf_c.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)",
+                 f"_lf_c.set_property('script', {script!r})",
+                 "print(_lf_p.run(_lf_c).index(0) == Gimp.PDBStatusType.SUCCESS)") == "True",
+              "python-fu-eval could not change the filter")
+        check(filters('red')[0]['properties']['std-dev-y'] == 20.0,
+              "list_filters reported a filter's old settings", filters('red'))
+        e = ok(cmd('edit_filter', {'filter_id': blur_id, 'properties': {'std-dev-x': 12}},
+                   image=False), "edit_filter after an outside change")
+        check(e['properties']['std-dev-y'] == 20.0 and e['properties']['std-dev-x'] == 12.0,
+              "edit_filter undid a change made outside this process", e)
+        print("PASS: changes made outside this process are reported and kept")
 
         # Errors change nothing.
         err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:over'}),
@@ -227,6 +248,17 @@ def main():
         check([x['id'] for x in filters('red')] == [s['id'], h['id'], blur_id],
               "list_filters order (top first)", filters('red'))
         print("PASS: enum properties take names, colors take the tools' formats")
+
+        # A filter with a property the tools can't set (the curve) can still be edited.
+        c = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gimp:curves'}),
+               "add_filter gimp:curves")
+        check('curve' not in c['properties'], "list_filters reported the curve", c)
+        c = ok(cmd('edit_filter', {'filter_id': c['id'], 'properties': {'channel': 'red'}},
+                   image=False), "edit_filter gimp:curves")
+        check(c['properties']['channel'] == 'red', "edit_filter gimp:curves", c)
+        err(cmd('edit_filter', {'filter_id': c['id'], 'properties': {'curve': 'x'}},
+                image=False), "call_api", "setting the curve")
+        ok(cmd('remove_filter', {'filter_id': c['id']}, image=False), "remove_filter curves")
 
         # remove_filter
         r = ok(cmd('remove_filter', {'filter_id': h['id']}, image=False), "remove_filter")
@@ -288,7 +320,9 @@ def main():
             os.remove(xcf)
         if made_image:
             try:
-                py("_lf_img.delete()")
+                py("if _lf_loaded is not None and _lf_loaded.is_valid():\n"
+                   "    _lf_loaded.delete()",
+                   "_lf_img.delete()")
             except (SystemExit, OSError):
                 print("  (cleanup) could not delete the test image", file=sys.stderr)
 

@@ -2908,9 +2908,9 @@ def remove_filter(ctx: Context, filter_id: int) -> dict:
 def merge_filters(ctx: Context, layer_name: str | None = None, image_index: int = 0) -> dict:
     """Make all of a layer's live filters permanent: apply them to its pixels and remove them.
 
-    All at once, as GIMP's own Merge Filters does: to keep one filter live, remove the
-    others first, or merge before adding it. Layer groups and layers with locked pixels
-    can't be merged into.
+    All at once, as GIMP's own Merge Filters does, so a filter that should stay live has
+    to be added after the merge. Layer groups and layers with locked pixels can't be
+    merged into.
 
     Parameters:
     - layer_name: Layer, also inside groups; defaults to the selected layer, else the
