@@ -257,6 +257,7 @@ class LiveFilterTests(unittest.TestCase):
         layer.is_group.return_value = False
         layer.is_text_layer.return_value = False
         layer.get_lock_position.return_value = False
+        layer.get_mask.return_value = None
         layer.get_name.return_value = "L"
         filtr.get_id.return_value = 5
         # As in GIMP, a filter removed from a layer stays valid (its undo keeps
@@ -365,6 +366,23 @@ class LiveFilterTests(unittest.TestCase):
         self.new_filter.assert_not_called()
         calls.image.undo_group_start.assert_not_called()
 
+    def test_add_filter_refuses_grow_layer_on_a_layer_with_an_active_mask(self):
+        calls = self.add_setup()
+        calls.layer.get_mask.return_value = Mock()
+        calls.layer.get_apply_mask.return_value = True
+        result = self.plugin._add_filter({"operation": "dropshadow", "grow_layer": True})
+        self.assertIn("layer mask", result.get("error", ""))
+        self.assertIn("layer group", result.get("error", ""))
+        self.new_filter.assert_not_called()
+        calls.grow.assert_not_called()
+        # Without grow_layer, or with the mask turned off, the mask doesn't matter.
+        self.assertEqual(self.plugin._add_filter({"operation": "dropshadow"})["status"],
+                         "success")
+        calls.layer.get_apply_mask.return_value = False
+        result = self.plugin._add_filter({"operation": "dropshadow", "grow_layer": True})
+        self.assertEqual(result["status"], "success", result)
+        calls.grow.assert_called_once_with()
+
     def test_add_filter_refuses_grow_layer_on_a_locked_position(self):
         calls = self.add_setup()
         group = Mock()
@@ -423,6 +441,20 @@ class LiveFilterTests(unittest.TestCase):
         self.assertEqual(calls.filter.set_opacity.call_args_list, [call(0.9), call(0.3)])
         self.assertEqual(calls.filter.update.call_count, 2)
         calls.image.undo_group_end.assert_called_once_with()
+
+    def test_a_colorize_edit_gimp_did_not_keep_suggests_adding_it_again(self):
+        calls, config = self.edit_setup()
+        calls.filter.get_operation_name.return_value = "gimp:colorize"
+        config.set_property.side_effect = lambda key, value: self.gimp_has.__setitem__(
+            key, 1.0 if value == 12.0 else value)
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
+        self.assertIn("isn't sRGB", result.get("error", ""))
+        self.assertIn("add it again", result.get("error", ""))
+        # Other operations don't get the hint.
+        calls.filter.get_operation_name.return_value = "gegl:gaussian-blur"
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
+        self.assertIn("GIMP didn't keep", result.get("error", ""))
+        self.assertNotIn("sRGB", result.get("error", ""))
 
     def test_edit_filter_says_when_putting_the_filter_back_fails(self):
         calls, config = self.edit_setup()

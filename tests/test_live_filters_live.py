@@ -15,7 +15,8 @@ Checks that:
 - locked layers refuse filters, groups take them but can't be merged into;
 - gimp:colorize keeps hue/saturation/lightness and its color in step;
 - grow_layer enlarges a layer (adding alpha, so the new area is transparent), leaves
-  it alone when the add fails, refuses text layers and locked positions, and the
+  it alone when the add fails, refuses text layers, active layer masks and locked
+  positions, and the
   documented group recipe keeps text editable with an uncut shadow;
 - a property's underscore spelling (std_dev_x) works;
 - merge_filters merges visible filters and keeps hidden ones;
@@ -332,6 +333,19 @@ def main():
         check(py("_f = _lf_img.duplicate(); _fl = _f.flatten()",
                  "print(_fl.get_pixel(55, 55).get_rgba()[0] < 0.5)", "_f.delete()") == "True",
               "grow_layer's shadow was cut off at the old edges")
+        # An active layer mask is refused (GIMP would fill its new area with black and
+        # hide the effect there); a turned-off one is grown with the layer.
+        py("_lf_masked = _lf_layer('masked', None, 20, 20)", "_lf_masked.set_offsets(30, 25)",
+           "_lf_masked.add_mask(_lf_masked.create_mask(Gimp.AddMaskType.WHITE))")
+        err(cmd('add_filter', {'layer_name': 'masked', 'operation': 'gegl:dropshadow',
+                               'grow_layer': True}), "layer mask", "grow_layer on a masked layer")
+        check(py("print(_lf_masked.get_width(), len(_lf_masked.get_filters()))") == "20 0",
+              "a refused grow_layer changed the masked layer")
+        py("_lf_masked.set_apply_mask(False)")
+        ok(cmd('add_filter', {'layer_name': 'masked', 'operation': 'gegl:dropshadow',
+                              'grow_layer': True}), "grow_layer with the mask turned off")
+        check(py("print(_lf_masked.get_width(), _lf_masked.get_mask().get_width())")
+              == "120 120", "grow_layer did not grow a layer whose mask is turned off")
         # A failed add leaves the layer's size alone.
         py("_lf_keep = _lf_layer('keep', None, 20, 20)", "_lf_keep.set_offsets(30, 25)")
         err(cmd('add_filter', {'layer_name': 'keep', 'operation': 'gimp:colorize',

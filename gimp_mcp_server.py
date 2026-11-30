@@ -2799,8 +2799,9 @@ def add_filter(
       outside its layer, so a glow or shadow on a layer that ends at its content is cut
       off at the layer's edges. A layer without an alpha channel gets one, so the added
       area is transparent. Not for text layers, whose text GIMP would then no longer
-      change: put the text layer in a layer group with a transparent canvas-sized layer
-      and add the filter to the group (gimp_best_practices prompt has the recipe).
+      change, or layers with an active layer mask, whose new area GIMP would fill with
+      black: put the layer in a layer group with a transparent canvas-sized layer and
+      add the filter to the group (gimp_best_practices prompt has the recipe).
       Refused for a layer whose position is locked.
     - layer_name: Target layer, also inside groups; defaults to the selected layer, else
       the top layer. Layer groups take filters too.
@@ -2876,8 +2877,11 @@ def edit_filter(
 
     GIMP limits when settings, blend mode or opacity change: GIMP's Edit > Undo can't
     undo the change, and Blending Options set in GIMP's filter dialog (blend space,
-    composite mode) go back to Auto. On gimp:colorize, saturation 0 sets the hue to 0, so give the
-    hue again when raising the saturation.
+    composite mode) go back to Auto. On gimp:colorize, saturation 0 sets the hue to 0,
+    so give the hue again when raising the saturation; and on an image whose color
+    profile isn't sRGB, changing its hue, saturation, lightness or color can fail:
+    remove the filter and add it again with all its settings, blend mode and opacity
+    instead (it then goes on top of the layer's other filters).
 
     Returns the filter as list_filters reports it.
     """

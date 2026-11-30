@@ -3117,6 +3117,15 @@ class MCPPlugin(Gimp.PlugIn):
                     f"ignore later changes to its text. To keep the text editable, put it "
                     f"in a layer group with a transparent layer the size of the canvas, "
                     f"and add the filter to the group (see the gimp_best_practices prompt)")
+            if grow_layer and layer.get_mask() is not None and layer.get_apply_mask():
+                # GIMP grows the mask too and fills its new area with black,
+                # which would hide the effect there.
+                raise ValueError(
+                    f"grow_layer can't enlarge layer {layer.get_name()!r}: it has a layer "
+                    f"mask, and GIMP would fill the mask's new area with black, which hides "
+                    f"the effect there. Put the layer in a layer group with a transparent "
+                    f"layer the size of the canvas, and add the filter to the group (see "
+                    f"the gimp_best_practices prompt)")
             if grow_layer:
                 reason = self._position_lock(layer)
                 if reason:
@@ -3234,6 +3243,15 @@ class MCPPlugin(Gimp.PlugIn):
                         problems = self._not_applied(
                             values, self._current_settings(layer)[filtr.get_id()])
                         reason = f"GIMP didn't keep the requested settings: {'; '.join(problems)}"
+                        if problems and op_name == "gimp:colorize":
+                            # GIMP 3.2.8 reports colorize's color from sRGB, but once
+                            # the filter is drawn it sets it in the image's color space.
+                            reason += (" (on an image whose color profile isn't sRGB, GIMP "
+                                       "changes a drawn colorize filter's hue, saturation "
+                                       "and lightness this way; remove the filter and add "
+                                       "it again with all its settings, blend mode and "
+                                       "opacity, which list_filters shows. The new one goes "
+                                       "on top of the layer's other filters)")
                     except Exception as e:
                         problems = [e]
                         reason = f"Could not read the new settings back: {e}"

@@ -119,9 +119,10 @@ merge_filters(layer_name="Title")                  # only when it should become 
 
 - A filter can't draw outside its layer: use `grow_layer=True` for glows and shadows on layers
   that end at their content.
-- Not on text layers: GIMP ignores later changes to a resized text layer's text. Instead, give the
-  text layer a group with a transparent canvas-sized layer, and put the filter on the group
-  (through `call_api`; the text stays editable with `edit_text`):
+- Not on text layers: GIMP ignores later changes to a resized text layer's text. Nor on layers
+  with an active layer mask: GIMP fills the mask's new area with black, which hides the effect
+  there. Instead, give the layer a group with a transparent canvas-sized layer, and put the
+  filter on the group (through `call_api`; a text layer's text stays editable with `edit_text`):
 
 ```python
 image = Gimp.get_images()[0]
