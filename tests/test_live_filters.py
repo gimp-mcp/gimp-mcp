@@ -169,9 +169,11 @@ class LiveFilterTests(unittest.TestCase):
         filtr.get_id.return_value = 7
         self.plugin._find_filter = Mock(return_value=(image, layer, filtr))
         self.plugin._filter_info = Mock(return_value={"id": 7})
-        # GIMP's current values, which the process's cached config may lack.
-        self.plugin._current_settings = Mock(
-            return_value={7: {"std-dev-x": 6.0, "std-dev-y": 20.0}})
+        # GIMP's current values, which the process's cached config may lack;
+        # after update() GIMP has whatever was set last on the config.
+        self.gimp_has = {"std-dev-x": 6.0, "std-dev-y": 20.0}
+        config.set_property.side_effect = self.gimp_has.__setitem__
+        self.plugin._current_settings = Mock(side_effect=lambda layer: {7: dict(self.gimp_has)})
         return calls, config
 
     def test_edit_filter_keeps_the_current_settings_blend_mode_and_opacity(self):
@@ -252,10 +254,17 @@ class LiveFilterTests(unittest.TestCase):
         layer.get_lock_content.return_value = False
         layer.get_parent.return_value = None
         layer.is_group.return_value = False
+        layer.is_text_layer.return_value = False
+        layer.get_lock_position.return_value = False
         layer.get_name.return_value = "L"
         filtr.get_id.return_value = 5
-        filtr.get_config.return_value.find_property.side_effect = {
+        config = filtr.get_config.return_value
+        config.find_property.side_effect = {
             "std-dev-x": pspec("GParamDouble", minimum=0.0, maximum=1500.0)}.get
+        config.list_properties.return_value = []
+        # GIMP keeps what was set, unless a test says otherwise.
+        self.gimp_has = {}
+        config.set_property.side_effect = self.gimp_has.__setitem__
         other = Mock()
         other.get_id.return_value = 99
         layer.get_filters.return_value = [filtr, other] if appended else [other]
@@ -263,7 +272,7 @@ class LiveFilterTests(unittest.TestCase):
         self.plugin._get_image = Mock(return_value=image)
         self.plugin._resolve_layer = Mock(return_value=layer)
         self.plugin._filter_info = Mock(return_value={"id": 5})
-        self.plugin._current_settings = Mock(return_value={5: {}})
+        self.plugin._current_settings = Mock(side_effect=lambda layer: {5: dict(self.gimp_has)})
         self.plugin._grow_to_image = Mock(side_effect=lambda *a: calls.grow() or True)
         return calls
 
@@ -313,6 +322,106 @@ class LiveFilterTests(unittest.TestCase):
         self.assertIn("layer group", result.get("error", ""))
         self.new_filter.assert_not_called()
 
+    def test_add_filter_refuses_grow_layer_on_a_text_layer(self):
+        calls = self.add_setup()
+        calls.layer.is_text_layer.return_value = True
+        result = self.plugin._add_filter({"operation": "dropshadow", "grow_layer": True})
+        self.assertIn("layer group", result.get("error", ""))
+        self.new_filter.assert_not_called()
+        calls.image.undo_group_start.assert_not_called()
+
+    def test_add_filter_refuses_grow_layer_on_a_locked_position(self):
+        calls = self.add_setup()
+        group = Mock()
+        group.get_lock_position.return_value = True
+        group.get_lock_content.return_value = False
+        group.get_parent.return_value = None
+        group.get_name.return_value = "G"
+        calls.layer.get_parent.return_value = group
+        result = self.plugin._add_filter({"operation": "dropshadow", "grow_layer": True})
+        self.assertIn("group 'G', whose position and size are locked", result.get("error", ""))
+        self.new_filter.assert_not_called()
+        calls.image.undo_group_start.assert_not_called()
+        # Without grow_layer the position lock doesn't matter.
+        self.assertEqual(self.plugin._add_filter({"operation": "dropshadow"})["status"],
+                         "success")
+
+    def test_add_filter_removes_a_filter_whose_settings_gimp_changed(self):
+        calls = self.add_setup()
+        # GIMP ends up with another value than the one set.
+        calls.filter.get_config.return_value.set_property.side_effect = (
+            lambda key, value: self.gimp_has.__setitem__(key, 1.0))
+        result = self.plugin._add_filter({"operation": "gaussian-blur",
+                                          "properties": {"std-dev-x": 4}})
+        self.assertIn("std-dev-x: asked 4.0, GIMP has 1.0", result.get("error", ""))
+        calls.filter.delete.assert_called_once_with()
+        calls.image.undo_group_end.assert_called_once_with()
+
+    def test_edit_filter_puts_the_filter_back_when_gimp_changes_a_value(self):
+        calls, config = self.edit_setup()
+        config.set_property.side_effect = lambda key, value: self.gimp_has.__setitem__(
+            key, 1.0 if value == 12.0 else value)
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12},
+                                           "opacity": 90})
+        self.assertIn("std-dev-x: asked 12.0, GIMP has 1.0", result.get("error", ""))
+        self.assertEqual(self.gimp_has, {"std-dev-x": 6.0, "std-dev-y": 20.0})
+        self.assertEqual(calls.filter.set_opacity.call_args_list, [call(0.9), call(0.3)])
+        self.assertEqual(calls.filter.update.call_count, 2)
+        calls.image.undo_group_end.assert_called_once_with()
+
+    def test_colorize_hue_also_sets_the_color_it_is_derived_from(self):
+        values = self.plugin._linked_values(
+            "gimp:colorize", [("hue", 0.0), ("saturation", 1.0)],
+            {"hue": 0.5, "saturation": 0.5, "lightness": 0.0})
+        self.assertEqual(values[:2], [("hue", 0.0), ("saturation", 1.0)])
+        self.assertEqual(values[2][0], "color")
+        # Pure red, as linear floats (the stub's Gegl.Color.new returns its argument).
+        self.assertEqual(values[2][1], "rgb(1.0, 0.0, 0.0)")
+        # Only colorize links properties.
+        self.assertEqual(self.plugin._linked_values("gegl:x", [("hue", 0.0)], {}),
+                         [("hue", 0.0)])
+
+    def test_colorize_color_also_sets_hue_saturation_and_lightness(self):
+        color = Mock()
+        color.get_rgba.return_value = (1.0, 0.0, 0.0, 1.0)
+        values = dict(self.plugin._linked_values("gimp:colorize", [("color", color)], {}))
+        self.assertIs(values.pop("color"), color)
+        for key, expected in {"hue": 0.0, "saturation": 1.0, "lightness": 0.0}.items():
+            self.assertAlmostEqual(values.pop(key), expected, places=9)
+        self.assertEqual(values, {})
+        gray = Mock()
+        gray.get_rgba.return_value = (0.5, 0.5, 0.5, 1.0)
+        self.assertNotIn("hue", dict(self.plugin._linked_values(
+            "gimp:colorize", [("color", gray)], {})))
+
+    def test_grow_to_image_only_grows(self):
+        layer = Mock()
+        image = Mock()
+        image.get_width.return_value, image.get_height.return_value = 100, 60
+        cases = [  # offsets, size -> resize args, or None for no resize
+            ((30, 20), (10, 10), (100, 60, 30, 20)),
+            ((-5, 10), (20, 80), (105, 90, 0, 10)),
+            ((0, 0), (100, 60), None),
+            ((-10, -10), (200, 200), None),
+        ]
+        for (ox, oy), (w, h), expected in cases:
+            with self.subTest(offsets=(ox, oy), size=(w, h)):
+                layer.reset_mock()
+                layer.get_offsets.return_value = (True, ox, oy)
+                layer.get_width.return_value, layer.get_height.return_value = w, h
+                with patch.object(self.module.Gimp.Layer, "resize",
+                                  Mock(return_value=True)) as resize:
+                    grown = self.plugin._grow_to_image(layer, image)
+                self.assertEqual(grown, expected is not None)
+                if expected:
+                    resize.assert_called_once_with(layer, *expected)
+                else:
+                    resize.assert_not_called()
+
+    def test_huge_integers_are_out_of_range_not_a_crash(self):
+        spec = pspec("GParamDouble", minimum=0.0, maximum=10.0)
+        self.assertRaisesRegex(ValueError, "prop=.* is out of range", self.value, spec, 10 ** 400)
+
     # ── merge_filters ──────────────────────────────────────────────────────
     def test_merge_filters_merges_them_all_at_once(self):
         calls = self.add_setup()
@@ -322,6 +431,25 @@ class LiveFilterTests(unittest.TestCase):
         self.assertEqual(result["results"]["merged"], 2, result)
         calls.layer.merge_filters.assert_called_once_with()
         calls.layer.merge_filter.assert_not_called()
+
+    def test_merge_filters_counts_only_visible_filters(self):
+        calls = self.add_setup()
+        visible, hidden = Mock(), Mock()
+        visible.get_visible.return_value, hidden.get_visible.return_value = True, False
+        calls.layer.get_filters.side_effect = [[visible, hidden], [hidden]]
+        calls.layer.merge_filters.return_value = True
+        result = self.plugin._merge_filters({})
+        self.assertEqual((result["results"]["merged"], result["results"]["hidden_kept"]),
+                         (1, 1), result)
+
+    def test_merge_filters_with_only_hidden_filters_is_an_error(self):
+        calls = self.add_setup()
+        hidden = Mock()
+        hidden.get_visible.return_value = False
+        calls.layer.get_filters.return_value = [hidden]
+        result = self.plugin._merge_filters({})
+        self.assertIn("hidden", result.get("error", ""))
+        calls.layer.merge_filters.assert_not_called()
 
     def test_merge_filters_with_no_filters_is_an_error(self):
         calls = self.add_setup()

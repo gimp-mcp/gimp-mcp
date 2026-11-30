@@ -111,14 +111,31 @@ a shadow, a blur whose strength you'll judge from a snapshot), add it as a live 
 describe_filter(operation="gegl:dropshadow")       # its properties, ranges and defaults
 add_filter(operation="gegl:dropshadow", layer_name="Title",
            properties={"radius": 12, "color": "#000000", "opacity": 0.6},
-           grow_layer=True)                        # -> {"id": 14, ...}
+           grow_layer=True)                        # -> {"id": 14, ...}; not on a text layer
 get_image_bitmap()                                 # look at it
 edit_filter(filter_id=14, properties={"radius": 20})
 merge_filters(layer_name="Title")                  # only when it should become permanent
 ```
 
 - A filter can't draw outside its layer: use `grow_layer=True` for glows and shadows on layers
-  that end at their content, such as text layers (they stay editable).
+  that end at their content.
+- Not on text layers: GIMP ignores later changes to a resized text layer's text. Instead, give the
+  text layer a group with a transparent canvas-sized layer, and put the filter on the group
+  (through `call_api`; the text stays editable with `edit_text`):
+
+```python
+image = Gimp.get_images()[0]
+text = next(l for l in image.get_layers() if l.get_name() == "Title")
+group = Gimp.GroupLayer.new(image, "Title glow")
+image.insert_layer(group, text.get_parent(), image.get_item_position(text))
+pad = Gimp.Layer.new(image, "pad", image.get_width(), image.get_height(),
+                     Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)
+image.insert_layer(pad, group, 0)
+pad.fill(Gimp.FillType.TRANSPARENT)
+image.reorder_item(text, group, 0)
+```
+  then `add_filter(operation="gegl:dropshadow", layer_name="Title glow", ...)`.
+- `merge_filters` merges the visible filters; hidden ones stay live.
 - `list_filters` shows a layer's filters with their ids and current settings, also ones added
   in GIMP or loaded from an XCF. Live filters are saved in XCF files; other formats get the
   rendered result.

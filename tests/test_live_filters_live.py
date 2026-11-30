@@ -13,7 +13,10 @@ Checks that:
 - bad operations, properties, values and blend modes are errors that change nothing;
 - GIMP enum properties take names and colors take the tools' color formats;
 - locked layers refuse filters, groups take them but can't be merged into;
-- grow_layer enlarges a text layer to the canvas and keeps it editable text;
+- gimp:colorize keeps hue/saturation/lightness and its color in step;
+- grow_layer enlarges a layer, but refuses text layers and locked positions, and
+  the documented group recipe keeps text editable with an uncut shadow;
+- merge_filters merges visible filters and keeps hidden ones;
 - remove_filter and merge_filters work, and apply_gaussian_blur still works on a
   layer with live filters.
 
@@ -100,8 +103,9 @@ def main():
         py("import json",
            "from gi.repository import Gegl",
            "_lf_loaded = None",
-           "_lf_img = Gimp.Image.new(120, 80, Gimp.ImageBaseType.RGB)",
-           "def _lf_layer(name, parent=None, w=120, h=80):\n"
+           "_lf_img = Gimp.Image.new(120, 80, Gimp.ImageBaseType.RGB)")
+        made_image = True
+        py("def _lf_layer(name, parent=None, w=120, h=80):\n"
            "    _l = Gimp.Layer.new(_lf_img, name, w, h, Gimp.ImageType.RGBA_IMAGE,"
            " 100, Gimp.LayerMode.NORMAL)\n"
            "    _lf_img.insert_layer(_l, parent, 0)\n"
@@ -115,7 +119,6 @@ def main():
            "_lf_red.edit_fill(Gimp.FillType.FOREGROUND)",
            "Gimp.Selection.none(_lf_img)",
            "Gimp.context_pop()")
-        made_image = True
 
         # describe_filter
         ops = {o['operation'] for o in ok(cmd('describe_filter', image=False),
@@ -249,6 +252,23 @@ def main():
               "list_filters order (top first)", filters('red'))
         print("PASS: enum properties take names, colors take the tools' formats")
 
+        # gimp:colorize derives its color from hue/saturation/lightness and back.
+        z = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gimp:colorize',
+                                  'properties': {'hue': 0.0, 'saturation': 0.9}}),
+               "add_filter colorize")
+        check(z['properties']['hue'] == 0.0 and z['properties']['saturation'] == 0.9,
+              "colorize ignored hue/saturation", z['properties'])
+        z = ok(cmd('edit_filter', {'filter_id': z['id'], 'properties': {'lightness': -0.5}},
+                   image=False), "edit_filter colorize lightness")
+        check(z['properties']['lightness'] == -0.5 and z['properties']['saturation'] == 0.9,
+              "colorize edit", z['properties'])
+        z = ok(cmd('edit_filter', {'filter_id': z['id'], 'properties': {'color': '#0000ff'}},
+                   image=False), "edit_filter colorize color")
+        check(abs(z['properties']['hue'] - 2 / 3) < 1e-6 and z['properties']['color'] == '#0000ff',
+              "colorize color did not set the hue", z['properties'])
+        ok(cmd('remove_filter', {'filter_id': z['id']}, image=False), "remove colorize")
+        print("PASS: gimp:colorize keeps hue/saturation/lightness and color in step")
+
         # A filter with a property the tools can't set (the curve) can still be edited.
         c = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gimp:curves'}),
                "add_filter gimp:curves")
@@ -289,33 +309,77 @@ def main():
             "merge_filters on a group")
         print("PASS: locked layers refuse filters; groups take them but can't be merged into")
 
-        # grow_layer on a text layer
+        # grow_layer enlarges a layer, but not a text layer or a locked position.
+        py("_lf_small = _lf_layer('small', None, 20, 20)", "_lf_small.set_offsets(30, 25)")
+        g = ok(cmd('add_filter', {'layer_name': 'small', 'operation': 'gegl:dropshadow',
+                                  'grow_layer': True}), "add_filter grow_layer")
+        check(g['layer_grown'] and py("print(_lf_small.get_offsets()[1:], _lf_small.get_width(),"
+                                      " _lf_small.get_height())") == "(0, 0) 120 80",
+              "grow_layer did not enlarge the layer to the canvas")
+        py("_lf_pos = _lf_layer('pos', None, 20, 20)", "_lf_pos.set_lock_position(True)")
+        err(cmd('add_filter', {'layer_name': 'pos', 'operation': 'gegl:dropshadow',
+                               'grow_layer': True}), "position and size locked",
+            "grow_layer on a locked position")
+        check(py("print(_lf_pos.get_width(), len(_lf_pos.get_filters()))") == "20 0",
+              "a refused grow_layer changed the layer")
         py("_lf_txt = Gimp.TextLayer.new(_lf_img, 'Hi', Gimp.context_get_font(), 20,"
            " Gimp.Unit.pixel())",
            "_lf_img.insert_layer(_lf_txt, None, 0)",
-           "_lf_txt.set_offsets(30, 25)")
-        g = ok(cmd('add_filter', {'layer_name': _txt_name(), 'operation': 'gegl:dropshadow',
-                                  'grow_layer': True}), "add_filter grow_layer")
-        bounds = json.loads(py("print(json.dumps([_lf_txt.get_offsets()[1:],"
-                               " _lf_txt.get_width(), _lf_txt.get_height(),"
-                               " _lf_txt.is_text_layer(), _lf_txt.get_text()]))"))
-        check(g['layer_grown'] and bounds == [[0, 0], 120, 80, True, 'Hi'],
-              "grow_layer did not enlarge the text layer to the canvas", bounds)
-        print("PASS: grow_layer enlarges a text layer to the canvas and keeps it text")
+           "_lf_txt.set_offsets(30, 25)",
+           "_lf_txt.set_name('Title')")
+        err(cmd('add_filter', {'layer_name': 'Title', 'operation': 'gegl:dropshadow',
+                               'grow_layer': True}), "layer group", "grow_layer on a text layer")
+        check(py("print(_lf_txt.get_width() < 120, len(_lf_txt.get_filters()))") == "True 0",
+              "a refused grow_layer changed the text layer")
+        print("PASS: grow_layer enlarges layers; refuses text layers and locked positions")
+
+        # The text-layer recipe from docs/best_practices.md: the filter goes on a group,
+        # draws past the text box, and the text stays editable.
+        py("image = _lf_img",
+           "text = next(l for l in image.get_layers() if l.get_name() == 'Title')",
+           "group = Gimp.GroupLayer.new(image, 'Title glow')",
+           "image.insert_layer(group, text.get_parent(), image.get_item_position(text))",
+           "pad = Gimp.Layer.new(image, 'pad', image.get_width(), image.get_height(),"
+           " Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)",
+           "image.insert_layer(pad, group, 0)",
+           "pad.fill(Gimp.FillType.TRANSPARENT)",
+           "image.reorder_item(text, group, 0)")
+        ok(cmd('add_filter', {'layer_name': 'Title glow', 'operation': 'gegl:dropshadow',
+                              'properties': {'x': 40, 'y': 30, 'radius': 0, 'opacity': 1.0}}),
+           "add_filter on the recipe's group")
+        # The shadow's corner lies outside the text layer's box.
+        box = json.loads(py("print(json.dumps([*_lf_txt.get_offsets()[1:],"
+                            " _lf_txt.get_width(), _lf_txt.get_height()]))"))
+        ok(cmd('edit_text', {'layer_name': 'Title', 'text': 'Hey'}), "edit_text in the group")
+        check(py("print(_lf_txt.get_text())") == "Hey", "the recipe's text is not editable")
+        # The middle of the shadow (offset 40 px right), outside the text layer's box.
+        shadow_x = box[0] + 40 + box[2] // 2
+        check(box[0] + box[2] < shadow_x < 120 and py(
+            "_f = _lf_img.duplicate(); _fl = _f.flatten()",
+            f"print(any(_fl.get_pixel({shadow_x}, y).get_rgba()[0] < 0.5 for y in range(80)))",
+            "_f.delete()") == "True", "the group's shadow was cut off at the text box", box)
+        print("PASS: the text-layer recipe keeps the text editable and the shadow uncut")
 
         # merge_filters, and the apply_* tools next to live filters
         ok(cmd('apply_gaussian_blur', {'layer_name': 'red', 'radius': 2}),
            "apply_gaussian_blur on a layer with live filters")
         check(len(filters('red')) == 2, "apply_gaussian_blur changed the live filters")
+        hid = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:invert-linear',
+                                    'visible': False}), "add_filter hidden")
         # Read after apply_gaussian_blur, which changed this pixel itself.
         unmerged = py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))")
         m = ok(cmd('merge_filters', {'layer_name': 'red'}), "merge_filters")
-        check(m['merged'] == 2 and filters('red') == [], "merge_filters", m)
+        check(m['merged'] == 2 and m['hidden_kept'] == 1
+              and [f['id'] for f in filters('red')] == [hid['id']], "merge_filters", m)
         after = py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))")
         check(after != unmerged, "merge_filters did not change the pixels", after)
+        err(cmd('merge_filters', {'layer_name': 'red'}), "hidden",
+            "merge_filters with only hidden filters")
+        ok(cmd('remove_filter', {'filter_id': hid['id']}, image=False), "remove hidden")
         err(cmd('merge_filters', {'layer_name': 'red'}), "no filters",
             "merge_filters with no filters")
-        print("PASS: merge_filters applies the filters; apply_* still works next to them")
+        print("PASS: merge_filters applies the visible filters and keeps hidden ones; "
+              "apply_* still works next to them")
         return 0
     finally:
         if os.path.exists(xcf):
@@ -327,10 +391,6 @@ def main():
                    "_lf_img.delete()")
             except (SystemExit, OSError):
                 print("  (cleanup) could not delete the test image", file=sys.stderr)
-
-
-def _txt_name():
-    return py("print(_lf_txt.get_name())")
 
 
 if __name__ == '__main__':

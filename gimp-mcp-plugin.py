@@ -21,6 +21,7 @@ import traceback
 import threading
 import time
 import base64
+import colorsys
 import tempfile
 import os
 import math
@@ -476,15 +477,25 @@ def color_to_hex(spec):
 # tested.
 
 
+def _linear_to_srgb(value):
+    """One linear-light channel (0..1 float) -> sRGB-encoded 0..1 float."""
+    if value <= 0.0:
+        return 0.0
+    if value <= 0.0031308:
+        return value * 12.92
+    return min(1.0, 1.055 * (value ** (1.0 / 2.4)) - 0.055)
+
+
+def _srgb_to_linear(value):
+    """One sRGB-encoded channel (0..1 float) -> linear-light 0..1 float."""
+    if value <= 0.04045:
+        return value / 12.92
+    return ((value + 0.055) / 1.055) ** 2.4
+
+
 def _linear_to_srgb_u8(value):
     """One linear-light channel (0..1 float) -> 0-255 sRGB byte."""
-    if value <= 0.0:
-        return 0
-    if value <= 0.0031308:
-        encoded = value * 12.92
-    else:
-        encoded = 1.055 * (value ** (1.0 / 2.4)) - 0.055
-    return max(0, min(255, round(encoded * 255)))
+    return max(0, min(255, round(_linear_to_srgb(value) * 255)))
 
 
 def srgb_bytes_from_color(color):
@@ -2832,6 +2843,8 @@ class MCPPlugin(Gimp.PlugIn):
         if kind in ("number", "integer"):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{where} must be a number, got {value!r}")
+            if isinstance(value, int) and abs(value) > 2 ** 64:
+                raise ValueError(f"{where}={value} is out of range")
             if not math.isfinite(value):
                 raise ValueError(f"{where} must be a finite number, got {value!r}")
             value = self._whole(value, where) if kind == "integer" else float(value)
@@ -2875,6 +2888,50 @@ class MCPPlugin(Gimp.PlugIn):
                                  f"lists its properties")
             values.append((key, self._filter_value(op_name, key, pspec, value)))
         return values
+
+    def _linked_values(self, op_name, values, current):
+        """values plus the properties GIMP derives from them, so update() sends no stale ones.
+
+        update() sends every property, and gimp:colorize's color, which GIMP
+        derives from hue, saturation and lightness (and the other way round),
+        overrides them: setting only hue sent the old color and left the hue
+        unchanged. So a change to one side also sets the other. current maps
+        property names to the filter's current values.
+        """
+        if op_name != "gimp:colorize":
+            return values
+        given = dict(values)
+        hsl = ("hue", "saturation", "lightness")
+        if "color" in given and not any(k in given for k in hsl):
+            red, green, blue, _alpha = given["color"].get_rgba()
+            hue, light, sat = colorsys.rgb_to_hls(*(_linear_to_srgb(c) for c in (red, green, blue)))
+            derived = {"saturation": sat, "lightness": light * 2 - 1}
+            if sat > 0:
+                derived["hue"] = hue  # A gray has no hue; keep the current one.
+            return values + list(derived.items())
+        if any(k in given for k in hsl) and "color" not in given:
+            hue, sat, light = (given.get(k, current.get(k)) for k in hsl)
+            red, green, blue = colorsys.hls_to_rgb(hue, (light + 1) / 2, sat)
+            # Linear floats, exact: a hex color would round to 8 bits, and GIMP
+            # would derive slightly different hue/saturation/lightness from it.
+            from gi.repository import Gegl
+            color = Gegl.Color.new("rgb({!r}, {!r}, {!r})".format(
+                *(_srgb_to_linear(c) for c in (red, green, blue))))
+            return values + [("color", color)]
+        return values
+
+    def _not_applied(self, values, settings):
+        """["name: asked X, GIMP has Y"] for values GIMP didn't keep, from _current_settings()."""
+        problems = []
+        for key, value in values:
+            asked, got = self._filter_json(value), self._filter_json(settings.get(key))
+            if isinstance(asked, float) and isinstance(got, (int, float)):
+                same = math.isclose(asked, got, rel_tol=1e-6, abs_tol=1e-6)
+            else:
+                same = asked == got
+            if not same:
+                problems.append(f"{key}: asked {asked!r}, GIMP has {got!r}")
+        return problems
 
     @staticmethod
     def _color_hex(color):
@@ -2982,11 +3039,24 @@ class MCPPlugin(Gimp.PlugIn):
             raise ValueError(reason)
 
     @staticmethod
+    def _position_lock(layer):
+        """Why layer's position and size are locked, or None: its own lock or a group's."""
+        item = layer
+        while item is not None:
+            if item.get_lock_position():
+                return (f"layer {layer.get_name()!r} has its position and size locked"
+                        if item is layer else
+                        f"layer {layer.get_name()!r} is in group {item.get_name()!r}, whose "
+                        f"position and size are locked")
+            item = item.get_parent()
+        return None
+
+    @staticmethod
     def _grow_to_image(layer, image):
         """Enlarge layer to cover the canvas too, so a filter isn't cut off at its edges.
 
-        Only grows: a layer reaching past the canvas keeps those parts. A text
-        layer stays editable, and its text stays where it was.
+        Only grows: a layer reaching past the canvas keeps those parts. Not for
+        text layers: GIMP then ignores changes to their text (callers refuse).
         """
         _ok, off_x, off_y = layer.get_offsets()
         width, height = layer.get_width(), layer.get_height()
@@ -3024,13 +3094,30 @@ class MCPPlugin(Gimp.PlugIn):
             if grow_layer and layer.is_group():
                 raise ValueError(f"{layer.get_name()!r} is a layer group, which takes its size "
                                  f"from its layers; grow_layer works on a layer")
+            if grow_layer and layer.is_text_layer():
+                # A resized text layer keeps its text, but GIMP then ignores
+                # changes to it (edit_text reported success and changed nothing).
+                raise ValueError(
+                    f"grow_layer can't enlarge text layer {layer.get_name()!r}: GIMP would "
+                    f"ignore later changes to its text. To keep the text editable, put it "
+                    f"in a layer group with a transparent layer the size of the canvas, "
+                    f"and add the filter to the group (see the gimp_best_practices prompt)")
+            if grow_layer:
+                reason = self._position_lock(layer)
+                if reason:
+                    raise ValueError(f"grow_layer can't enlarge it: {reason}")
             filtr = Gimp.DrawableFilter.new(layer, op_name, name)
             if filtr is None:
                 raise RuntimeError(f"Could not create filter {op_name!r}")
             appended = False
             try:
                 config = filtr.get_config()
-                for key, value in self._filter_values(op_name, config, params.get("properties")):
+                values = self._filter_values(op_name, config, params.get("properties"))
+                defaults = {pspec.name: config.get_property(pspec.name)
+                            for pspec in config.list_properties()
+                            if self._pspec_kind(pspec) in ("number", "integer", "color")}
+                values = self._linked_values(op_name, values, defaults)
+                for key, value in values:
                     config.set_property(key, value)
                 filtr.set_blend_mode(mode)
                 filtr.set_opacity(opacity)
@@ -3047,6 +3134,13 @@ class MCPPlugin(Gimp.PlugIn):
                                            f"{layer.get_name()!r}")
                     if not visible:
                         filtr.set_visible(False)
+                    settings = self._current_settings(layer)[filtr.get_id()]
+                    problems = self._not_applied(values, settings)
+                    if problems:
+                        filtr.delete()
+                        raise ValueError(f"GIMP didn't keep the requested settings of "
+                                         f"{op_name}, so the filter wasn't added: "
+                                         f"{'; '.join(problems)}")
                 finally:
                     image.undo_group_end()
             except Exception:
@@ -3055,7 +3149,7 @@ class MCPPlugin(Gimp.PlugIn):
                     filtr.delete()
                 raise
             Gimp.displays_flush()
-            info = self._filter_info(filtr, self._current_settings(layer)[filtr.get_id()])
+            info = self._filter_info(filtr, settings)
             info.update({"status": "success", "layer_name": layer.get_name(),
                          "layer_grown": grown})
             return {"status": "success", "results": info}
@@ -3096,6 +3190,8 @@ class MCPPlugin(Gimp.PlugIn):
             self._check_filters_unlocked(layer)
             # Read before the undo group, so a failure leaves the image unchanged.
             current = self._current_settings(layer)[filtr.get_id()]
+            values = self._linked_values(op_name, values, current)
+            old_mode, old_opacity = filtr.get_blend_mode(), filtr.get_opacity()
             image.undo_group_start()
             try:
                 if values or mode is not None or opacity is not None:
@@ -3111,9 +3207,20 @@ class MCPPlugin(Gimp.PlugIn):
                     # (loaded from a file, added in GIMP) those are Replace and
                     # 100%, so a property change alone would reset them. Set
                     # them to GIMP's current values unless they change.
-                    filtr.set_blend_mode(mode if mode is not None else filtr.get_blend_mode())
-                    filtr.set_opacity(opacity if opacity is not None else filtr.get_opacity())
+                    filtr.set_blend_mode(mode if mode is not None else old_mode)
+                    filtr.set_opacity(opacity if opacity is not None else old_opacity)
                     filtr.update()
+                    problems = self._not_applied(
+                        values, self._current_settings(layer)[filtr.get_id()])
+                    if problems:
+                        # Put the filter back as it was.
+                        for key, value in current.items():
+                            config.set_property(key, value)
+                        filtr.set_blend_mode(old_mode)
+                        filtr.set_opacity(old_opacity)
+                        filtr.update()
+                        raise ValueError(f"GIMP didn't keep the requested settings, so the "
+                                         f"filter is unchanged: {'; '.join(problems)}")
                 if visible is not None:
                     filtr.set_visible(visible)
             finally:
@@ -3149,9 +3256,15 @@ class MCPPlugin(Gimp.PlugIn):
             image = self._get_image(self._index(params.get("image_index", 0), "image_index"))
             layer = self._resolve_layer(image, params.get("layer_name", None), None)
             self._check_writable(layer)
-            count = len(layer.get_filters())
-            if not count:
+            filters = layer.get_filters()
+            if not filters:
                 raise ValueError(f"Layer {layer.get_name()!r} has no filters to merge")
+            # GIMP merges only the visible ones and keeps the hidden ones live.
+            count = sum(1 for f in filters if f.get_visible())
+            if not count:
+                raise ValueError(f"All filters of {layer.get_name()!r} are hidden, and GIMP "
+                                 f"merges only visible ones; show them with edit_filter "
+                                 f"(visible=true) or remove them")
             image.undo_group_start()
             try:
                 # All of them: merge_filter() on one filter in the stack leaves
@@ -3162,7 +3275,8 @@ class MCPPlugin(Gimp.PlugIn):
                 image.undo_group_end()
             Gimp.displays_flush()
             return {"status": "success", "results": {
-                "status": "success", "layer_name": layer.get_name(), "merged": count}}
+                "status": "success", "layer_name": layer.get_name(), "merged": count,
+                "hidden_kept": len(layer.get_filters())}}
         except Exception as e:
             return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}
 
@@ -3184,6 +3298,8 @@ class MCPPlugin(Gimp.PlugIn):
             properties = []
             for i in range(pspecs.length()):
                 pspec = pspecs.index(i)
+                if pspec.__gtype__.name == "GParamParam":
+                    continue  # GIMP's placeholder for an argument it can't send
                 kind = self._pspec_kind(pspec)
                 if kind is None:
                     # GIMP passes types it can't send to plug-ins as placeholders.

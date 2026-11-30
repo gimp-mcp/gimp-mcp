@@ -2787,7 +2787,8 @@ def add_filter(
       layer filters.
     - properties: The operation's settings, e.g. {"std-dev-x": 8, "std-dev-y": 8};
       describe_filter lists them with their ranges. Omitted ones keep their defaults.
-      Colors take any color the other tools take ("#ff8000", "orange", ...).
+      Colors take any color the other tools take ("#ff8000", "orange", ...). If GIMP
+      doesn't keep a value as given, the filter isn't added and the error says which.
     - name: Name shown in GIMP (default: the operation name)
     - blend_mode: How the filter's result combines with the layer: REPLACE (default;
       the result replaces the layer's pixels) or a layer blend mode (NORMAL, MULTIPLY,
@@ -2795,8 +2796,11 @@ def add_filter(
     - opacity: 0-100 (default 100)
     - visible: False to add it switched off
     - grow_layer: Enlarge the layer to cover the whole canvas first. A filter can't draw
-      outside its layer, so a glow or shadow on a layer that ends at its content (a text
-      layer, for one) is cut off at the layer's edges. Text layers stay editable.
+      outside its layer, so a glow or shadow on a layer that ends at its content is cut
+      off at the layer's edges. Not for text layers, whose text GIMP would then no longer
+      change: put the text layer in a layer group with a transparent canvas-sized layer
+      and add the filter to the group (gimp_best_practices prompt has the recipe).
+      Refused for a layer whose position is locked.
     - layer_name: Target layer, also inside groups; defaults to the selected layer, else
       the top layer. Layer groups take filters too.
     - image_index: Target image index (default 0)
@@ -2861,7 +2865,9 @@ def edit_filter(
 
     Parameters:
     - filter_id: The filter's id, from add_filter or list_filters
-    - properties: Settings to change, e.g. {"std-dev-x": 20}; others keep their values
+    - properties: Settings to change, e.g. {"std-dev-x": 20}; others keep their values.
+      If GIMP doesn't keep a value as given, the filter is left as it was and the error
+      says which.
     - blend_mode: REPLACE or a layer blend mode (NORMAL, MULTIPLY, SCREEN, ...)
     - opacity: 0-100
     - visible: False hides the filter, True shows it again
@@ -2906,18 +2912,19 @@ def remove_filter(ctx: Context, filter_id: int) -> dict:
 
 @gimp_tool()
 def merge_filters(ctx: Context, layer_name: str | None = None, image_index: int = 0) -> dict:
-    """Make all of a layer's live filters permanent: apply them to its pixels and remove them.
+    """Make a layer's visible live filters permanent: apply them to its pixels and remove them.
 
-    All at once, as GIMP's own Merge Filters does, so a filter that should stay live has
-    to be added after the merge. Layer groups and layers with locked pixels can't be
-    merged into.
+    All visible filters at once, as GIMP's own Merge Filters does. Hidden filters are
+    skipped and stay live, so to keep a filter live, hide it (edit_filter visible=False)
+    before merging. Layer groups and layers with locked pixels can't be merged into.
 
     Parameters:
     - layer_name: Layer, also inside groups; defaults to the selected layer, else the
       top layer
     - image_index: Target image index (default 0)
 
-    Returns {status, layer_name, merged}: merged is how many filters were applied.
+    Returns {status, layer_name, merged, hidden_kept}: how many filters were applied, and
+    how many hidden ones are still on the layer.
     """
     try:
         conn = get_gimp_connection()

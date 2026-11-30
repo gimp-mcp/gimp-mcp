@@ -21,7 +21,10 @@ right command when the versions differ.
   permanent. `list_filters` shows a layer's filters, also ones added in GIMP or loaded
   from an XCF, and `describe_filter` lists the operations and their properties.
   `add_filter`'s `grow_layer` enlarges the layer first, so a glow or shadow isn't cut off
-  at the layer's edges. Operations that can't be layer filters, such as `gegl:over`, are
+  at the layer's edges; for text layers, `gimp_best_practices` shows how to use a layer
+  group instead, which keeps the text editable. A setting GIMP doesn't keep as given
+  (such as `gimp:colorize`'s hue when its color disagrees) is an error, not a silent
+  success. Operations that can't be layer filters, such as `gegl:over`, are
   refused with a clear error instead of GIMP's "constructor returned NULL" (#110).
   Thanks to @DerGary for the reports these are based on.
 
