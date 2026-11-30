@@ -2881,12 +2881,19 @@ class MCPPlugin(Gimp.PlugIn):
         if not isinstance(props, dict):
             raise ValueError("properties must be an object mapping property names to values")
         values = []
+        given = {}
         for key, value in props.items():
             pspec = config.find_property(key)
             if pspec is None:
                 raise ValueError(f"{op_name} has no property {key!r}; describe_filter "
                                  f"lists its properties")
-            values.append((key, self._filter_value(op_name, key, pspec, value)))
+            # GObject also finds "std_dev_x" for "std-dev-x"; settings are read
+            # back under the property's own name.
+            if pspec.name in given:
+                raise ValueError(f"{key!r} and {given[pspec.name]!r} are the same property "
+                                 f"of {op_name}; give it once")
+            given[pspec.name] = key
+            values.append((pspec.name, self._filter_value(op_name, pspec.name, pspec, value)))
         return values
 
     def _linked_values(self, op_name, values, current):
@@ -3065,6 +3072,14 @@ class MCPPlugin(Gimp.PlugIn):
         bottom = max(image.get_height(), off_y + height)
         if (left, top, right, bottom) == (off_x, off_y, off_x + width, off_y + height):
             return False
+        if max(right - left, bottom - top) > Gimp.MAX_IMAGE_SIZE:
+            raise ValueError(f"grow_layer can't enlarge {layer.get_name()!r} to "
+                             f"{right - left}x{bottom - top}: GIMP's limit is "
+                             f"{Gimp.MAX_IMAGE_SIZE} pixels per side")
+        # Without alpha, GIMP fills the added area with an opaque color, which
+        # would hide the layers below.
+        if not layer.has_alpha() and not layer.add_alpha():
+            raise RuntimeError(f"Could not add an alpha channel to {layer.get_name()!r}")
         # Gimp.Layer's resize: a text layer's own resize() sets its text box.
         if not Gimp.Layer.resize(layer, right - left, bottom - top, off_x - left, off_y - top):
             raise RuntimeError(f"Could not enlarge layer {layer.get_name()!r}")
@@ -3124,9 +3139,6 @@ class MCPPlugin(Gimp.PlugIn):
                 filtr.update()
                 image.undo_group_start()
                 try:
-                    # Grown first, so a failure doesn't leave an added filter
-                    # behind an error.
-                    grown = self._grow_to_image(layer, image) if grow_layer else False
                     layer.append_filter(filtr)
                     appended = any(f.get_id() == filtr.get_id() for f in layer.get_filters())
                     if not appended:
@@ -3137,10 +3149,18 @@ class MCPPlugin(Gimp.PlugIn):
                     settings = self._current_settings(layer)[filtr.get_id()]
                     problems = self._not_applied(values, settings)
                     if problems:
-                        filtr.delete()
                         raise ValueError(f"GIMP didn't keep the requested settings of "
                                          f"{op_name}, so the filter wasn't added: "
                                          f"{'; '.join(problems)}")
+                    # Grown last, so a failed add leaves the layer as it was.
+                    grown = self._grow_to_image(layer, image) if grow_layer else False
+                except Exception:
+                    # Inside the undo group, so Undo doesn't bring it back.
+                    # Only once: GIMP's undo keeps the removed filter (is_valid()
+                    # stays True), and deleting it again crashes GIMP later.
+                    if appended:
+                        filtr.delete()
+                    raise
                 finally:
                     image.undo_group_end()
             except Exception:
@@ -3210,17 +3230,26 @@ class MCPPlugin(Gimp.PlugIn):
                     filtr.set_blend_mode(mode if mode is not None else old_mode)
                     filtr.set_opacity(opacity if opacity is not None else old_opacity)
                     filtr.update()
-                    problems = self._not_applied(
-                        values, self._current_settings(layer)[filtr.get_id()])
+                    try:
+                        problems = self._not_applied(
+                            values, self._current_settings(layer)[filtr.get_id()])
+                        reason = f"GIMP didn't keep the requested settings: {'; '.join(problems)}"
+                    except Exception as e:
+                        problems = [e]
+                        reason = f"Could not read the new settings back: {e}"
                     if problems:
                         # Put the filter back as it was.
-                        for key, value in current.items():
-                            config.set_property(key, value)
-                        filtr.set_blend_mode(old_mode)
-                        filtr.set_opacity(old_opacity)
-                        filtr.update()
-                        raise ValueError(f"GIMP didn't keep the requested settings, so the "
-                                         f"filter is unchanged: {'; '.join(problems)}")
+                        try:
+                            for key, value in current.items():
+                                config.set_property(key, value)
+                            filtr.set_blend_mode(old_mode)
+                            filtr.set_opacity(old_opacity)
+                            filtr.update()
+                        except Exception as e:
+                            raise RuntimeError(f"{reason}. Restoring the previous settings "
+                                               f"failed too ({e}), so the filter may have "
+                                               f"changed") from e
+                        raise ValueError(f"{reason}. The filter is unchanged")
                 if visible is not None:
                     filtr.set_visible(visible)
             finally:

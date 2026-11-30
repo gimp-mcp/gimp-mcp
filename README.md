@@ -326,7 +326,7 @@ Lower-level bitmap fetch with region extraction and scaling. Returns base64-enco
 | `list_filters` | List a layer's live filters and their settings |
 | `edit_filter` | Change a live filter's settings, blend mode, opacity or visibility |
 | `remove_filter` | Remove a live filter |
-| `merge_filters` | Apply a layer's live filters to its pixels |
+| `merge_filters` | Apply a layer's visible live filters to its pixels; hidden ones stay live |
 | `describe_filter` | List the operations live filters can use, or one operation's properties |
 
 ### 📁 File Operations

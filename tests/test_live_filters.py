@@ -125,7 +125,7 @@ class LiveFilterTests(unittest.TestCase):
 
     def test_a_bad_property_changes_nothing(self):
         config = Mock()
-        specs = {"a": pspec("GParamDouble", minimum=0.0, maximum=1.0)}
+        specs = {"a": pspec("GParamDouble", name="a", minimum=0.0, maximum=1.0)}
         config.find_property.side_effect = specs.get
         self.assertRaisesRegex(ValueError, "no property 'b'", self.plugin._filter_values,
                                "gegl:op", config, {"a": 0.5, "b": 1})
@@ -163,7 +163,8 @@ class LiveFilterTests(unittest.TestCase):
         filtr.get_opacity.return_value = 0.3
         config = filtr.get_config.return_value
         config.find_property.side_effect = {
-            "std-dev-x": pspec("GParamDouble", minimum=0.0, maximum=1500.0)}.get
+            "std-dev-x": pspec("GParamDouble", name="std-dev-x", minimum=0.0,
+                               maximum=1500.0)}.get
         layer.get_lock_content.return_value = False
         layer.get_parent.return_value = None
         filtr.get_id.return_value = 7
@@ -258,9 +259,13 @@ class LiveFilterTests(unittest.TestCase):
         layer.get_lock_position.return_value = False
         layer.get_name.return_value = "L"
         filtr.get_id.return_value = 5
+        # As in GIMP, a filter removed from a layer stays valid (its undo keeps
+        # it), so a second delete() would free it under the undo history.
+        filtr.is_valid.return_value = True
         config = filtr.get_config.return_value
         config.find_property.side_effect = {
-            "std-dev-x": pspec("GParamDouble", minimum=0.0, maximum=1500.0)}.get
+            "std-dev-x": pspec("GParamDouble", name="std-dev-x", minimum=0.0,
+                               maximum=1500.0)}.get
         config.list_properties.return_value = []
         # GIMP keeps what was set, unless a test says otherwise.
         self.gimp_has = {}
@@ -276,7 +281,7 @@ class LiveFilterTests(unittest.TestCase):
         self.plugin._grow_to_image = Mock(side_effect=lambda *a: calls.grow() or True)
         return calls
 
-    def test_add_filter_grows_before_adding(self):
+    def test_add_filter_grows_after_adding(self):
         calls = self.add_setup()
         result = self.plugin._add_filter({"operation": "gaussian-blur", "grow_layer": True,
                                           "properties": {"std-dev-x": 4}})
@@ -285,9 +290,39 @@ class LiveFilterTests(unittest.TestCase):
         order = [c[0] for c in calls.mock_calls if c[0] in (
             "filter.update", "image.undo_group_start", "grow", "layer.append_filter",
             "image.undo_group_end")]
-        self.assertEqual(order, ["filter.update", "image.undo_group_start", "grow",
-                                 "layer.append_filter", "image.undo_group_end"])
+        self.assertEqual(order, ["filter.update", "image.undo_group_start",
+                                 "layer.append_filter", "grow", "image.undo_group_end"])
         calls.filter.delete.assert_not_called()
+
+    def test_a_failed_add_does_not_grow_the_layer(self):
+        calls = self.add_setup()
+        calls.filter.get_config.return_value.set_property.side_effect = (
+            lambda key, value: self.gimp_has.__setitem__(key, 1.0))
+        result = self.plugin._add_filter({"operation": "gaussian-blur", "grow_layer": True,
+                                          "properties": {"std-dev-x": 4}})
+        self.assertIn("GIMP has 1.0", result.get("error", ""))
+        calls.grow.assert_not_called()
+        calls.filter.delete.assert_called_once_with()
+        # Inside the undo group, so GIMP's Undo doesn't bring the filter back.
+        order = [c[0] for c in calls.mock_calls
+                 if c[0] in ("filter.delete", "image.undo_group_end")]
+        self.assertEqual(order, ["filter.delete", "image.undo_group_end"])
+
+    def test_add_filter_removes_the_filter_when_grow_fails(self):
+        calls = self.add_setup()
+        calls.grow.side_effect = RuntimeError("Could not enlarge layer 'L'")
+        result = self.plugin._add_filter({"operation": "gaussian-blur", "grow_layer": True})
+        self.assertIn("Could not enlarge", result.get("error", ""))
+        calls.filter.delete.assert_called_once_with()
+
+    def test_add_filter_removes_the_filter_when_reading_it_back_fails(self):
+        calls = self.add_setup()
+        self.plugin._current_settings = Mock(side_effect=RuntimeError("Could not read"))
+        result = self.plugin._add_filter({"operation": "gaussian-blur"})
+        self.assertIn("Could not read", result.get("error", ""))
+        calls.layer.append_filter.assert_called_once_with(calls.filter)
+        calls.filter.delete.assert_called_once_with()
+        calls.image.undo_group_end.assert_called_once_with()
 
     def test_add_filter_takes_null_as_not_given(self):
         calls = self.add_setup()
@@ -369,6 +404,44 @@ class LiveFilterTests(unittest.TestCase):
         self.assertEqual(calls.filter.update.call_count, 2)
         calls.image.undo_group_end.assert_called_once_with()
 
+    def test_edit_filter_puts_the_filter_back_when_reading_it_back_fails(self):
+        calls, config = self.edit_setup()
+        reads = iter([{7: dict(self.gimp_has)}])
+
+        def current_settings(layer):
+            # The first read (before the edit) works, the check after it fails.
+            try:
+                return next(reads)
+            except StopIteration:
+                raise RuntimeError("Could not read the filters") from None
+        self.plugin._current_settings = Mock(side_effect=current_settings)
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12},
+                                           "opacity": 90})
+        self.assertIn("Could not read the new settings back", result.get("error", ""))
+        self.assertIn("The filter is unchanged", result.get("error", ""))
+        self.assertEqual(self.gimp_has, {"std-dev-x": 6.0, "std-dev-y": 20.0})
+        self.assertEqual(calls.filter.set_opacity.call_args_list, [call(0.9), call(0.3)])
+        self.assertEqual(calls.filter.update.call_count, 2)
+        calls.image.undo_group_end.assert_called_once_with()
+
+    def test_edit_filter_says_when_putting_the_filter_back_fails(self):
+        calls, config = self.edit_setup()
+        config.set_property.side_effect = lambda key, value: self.gimp_has.__setitem__(
+            key, 1.0 if value == 12.0 else value)
+        calls.filter.update.side_effect = [None, RuntimeError("GIMP went away")]
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
+        self.assertIn("may have changed", result.get("error", ""))
+        self.assertIn("GIMP went away", result.get("error", ""))
+
+    def test_property_aliases_use_the_property_name(self):
+        config = Mock()
+        spec = pspec("GParamDouble", name="std-dev-x", minimum=0.0, maximum=10.0)
+        config.find_property.side_effect = {"std-dev-x": spec, "std_dev_x": spec}.get
+        self.assertEqual(self.plugin._filter_values("gegl:op", config, {"std_dev_x": 3}),
+                         [("std-dev-x", 3.0)])
+        self.assertRaisesRegex(ValueError, "same property", self.plugin._filter_values,
+                               "gegl:op", config, {"std_dev_x": 3, "std-dev-x": 4})
+
     def test_colorize_hue_also_sets_the_color_it_is_derived_from(self):
         values = self.plugin._linked_values(
             "gimp:colorize", [("hue", 0.0), ("saturation", 1.0)],
@@ -417,6 +490,39 @@ class LiveFilterTests(unittest.TestCase):
                     resize.assert_called_once_with(layer, *expected)
                 else:
                     resize.assert_not_called()
+
+    def test_grow_to_image_refuses_more_than_gimps_size_limit(self):
+        layer = Mock()
+        image = Mock()
+        image.get_width.return_value, image.get_height.return_value = 100, 60
+        layer.get_offsets.return_value = (True, 600000, 0)
+        layer.get_width.return_value, layer.get_height.return_value = 10, 10
+        layer.has_alpha.return_value = False
+        with patch.object(self.module.Gimp.Layer, "resize", Mock()) as resize:
+            self.assertRaisesRegex(ValueError, "524288", self.plugin._grow_to_image,
+                                   layer, image)
+        layer.add_alpha.assert_not_called()
+        resize.assert_not_called()
+
+    def test_grow_to_image_adds_an_alpha_channel_first(self):
+        layer = Mock()
+        image = Mock()
+        image.get_width.return_value, image.get_height.return_value = 100, 60
+        layer.get_offsets.return_value = (True, 30, 20)
+        layer.get_width.return_value, layer.get_height.return_value = 10, 10
+        layer.has_alpha.return_value = False
+        with patch.object(self.module.Gimp.Layer, "resize", Mock(
+                side_effect=lambda *a: layer.resize_called() or True)):
+            self.assertTrue(self.plugin._grow_to_image(layer, image))
+        self.assertEqual([c[0] for c in layer.mock_calls
+                          if c[0] in ("add_alpha", "resize_called")],
+                         ["add_alpha", "resize_called"])
+        # A layer that already covers the canvas keeps its format.
+        layer.reset_mock()
+        layer.get_offsets.return_value = (True, 0, 0)
+        layer.get_width.return_value, layer.get_height.return_value = 100, 60
+        self.assertFalse(self.plugin._grow_to_image(layer, image))
+        layer.add_alpha.assert_not_called()
 
     def test_huge_integers_are_out_of_range_not_a_crash(self):
         spec = pspec("GParamDouble", minimum=0.0, maximum=10.0)

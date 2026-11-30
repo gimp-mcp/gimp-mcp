@@ -15,17 +15,19 @@ right command when the versions differ.
 
 ### Added
 - Live (non-destructive) filters, which stay adjustable after they're added, unlike the
-  `apply_*` tools' baked-in effects (#109). `add_filter` puts any of GIMP's GEGL
-  filters on a layer with its settings, blend mode and opacity; `edit_filter` changes
-  them, `remove_filter` takes the filter off, and `merge_filters` makes a layer's filters
-  permanent. `list_filters` shows a layer's filters, also ones added in GIMP or loaded
-  from an XCF, and `describe_filter` lists the operations and their properties.
-  `add_filter`'s `grow_layer` enlarges the layer first, so a glow or shadow isn't cut off
+  `apply_*` tools' baked-in effects (#109). `add_filter` puts a GEGL filter (any
+  operation `describe_filter` lists) on a layer with its settings, blend mode and
+  opacity; `edit_filter` changes them, `remove_filter` takes the filter off, and
+  `merge_filters` makes a layer's visible filters permanent (hidden ones stay live).
+  `list_filters` shows a layer's filters, also ones added in GIMP or loaded from an XCF,
+  and `describe_filter` lists the operations and their properties. `add_filter`'s
+  `grow_layer` also enlarges the layer to the canvas, so a glow or shadow isn't cut off
   at the layer's edges; for text layers, `gimp_best_practices` shows how to use a layer
   group instead, which keeps the text editable. A setting GIMP doesn't keep as given
   (such as `gimp:colorize`'s hue when its color disagrees) is an error, not a silent
-  success. Operations that can't be layer filters, such as `gegl:over`, are
-  refused with a clear error instead of GIMP's "constructor returned NULL" (#110).
+  success. Operations that can't be layer filters, such as `gegl:over`, are refused
+  with a clear error instead of GIMP's "constructor returned NULL" (#110). GIMP's
+  Edit > Undo can't undo `edit_filter`'s changes to settings, blend mode or opacity.
   Thanks to @DerGary for the reports these are based on.
 
 ## [0.6.1] - 2026-11-29

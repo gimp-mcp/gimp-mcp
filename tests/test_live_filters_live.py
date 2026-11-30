@@ -14,8 +14,10 @@ Checks that:
 - GIMP enum properties take names and colors take the tools' color formats;
 - locked layers refuse filters, groups take them but can't be merged into;
 - gimp:colorize keeps hue/saturation/lightness and its color in step;
-- grow_layer enlarges a layer, but refuses text layers and locked positions, and
-  the documented group recipe keeps text editable with an uncut shadow;
+- grow_layer enlarges a layer (adding alpha, so the new area is transparent), leaves
+  it alone when the add fails, refuses text layers and locked positions, and the
+  documented group recipe keeps text editable with an uncut shadow;
+- a property's underscore spelling (std_dev_x) works;
 - merge_filters merges visible filters and keeps hidden ones;
 - remove_filter and merge_filters work, and apply_gaussian_blur still works on a
   layer with live filters.
@@ -316,6 +318,34 @@ def main():
         check(g['layer_grown'] and py("print(_lf_small.get_offsets()[1:], _lf_small.get_width(),"
                                       " _lf_small.get_height())") == "(0, 0) 120 80",
               "grow_layer did not enlarge the layer to the canvas")
+        # A layer without alpha gets it, so the added area is transparent and the
+        # shadow (40 px right and down) is drawn past the old edges.
+        py("_lf_opaque = Gimp.Layer.new(_lf_img, 'opaque', 20, 20, Gimp.ImageType.RGB_IMAGE,"
+           " 100, Gimp.LayerMode.NORMAL)",
+           "_lf_img.insert_layer(_lf_opaque, None, 0)", "_lf_opaque.set_offsets(5, 5)",
+           "_lf_opaque.fill(Gimp.FillType.WHITE)")
+        ok(cmd('add_filter', {'layer_name': 'opaque', 'operation': 'gegl:dropshadow',
+                              'properties': {'x': 40, 'y': 40, 'radius': 0, 'opacity': 1.0},
+                              'grow_layer': True}), "grow_layer on a layer without alpha")
+        check(py("print(_lf_opaque.has_alpha(), _lf_opaque.get_pixel(110, 70).get_rgba()[3])")
+              == "True 0.0", "grow_layer made the added area of a layer without alpha opaque")
+        check(py("_f = _lf_img.duplicate(); _fl = _f.flatten()",
+                 "print(_fl.get_pixel(55, 55).get_rgba()[0] < 0.5)", "_f.delete()") == "True",
+              "grow_layer's shadow was cut off at the old edges")
+        # A failed add leaves the layer's size alone.
+        py("_lf_keep = _lf_layer('keep', None, 20, 20)", "_lf_keep.set_offsets(30, 25)")
+        err(cmd('add_filter', {'layer_name': 'keep', 'operation': 'gimp:colorize',
+                               'properties': {'hue': 0.5, 'color': '#ff0000'},
+                               'grow_layer': True}), "didn't keep",
+            "colorize with a hue its color disagrees with")
+        check(py("print(_lf_keep.get_width(), _lf_keep.get_offsets()[1:],"
+                 " len(_lf_keep.get_filters()))") == "20 (30, 25) 0",
+              "a failed add_filter left the layer grown or the filter on it")
+        # GObject's underscore spelling of a property works and is reported by its name.
+        a = ok(cmd('add_filter', {'layer_name': 'keep', 'operation': 'gegl:gaussian-blur',
+                                  'properties': {'std_dev_x': 3}}), "add_filter std_dev_x")
+        check(a['properties']['std-dev-x'] == 3.0, "std_dev_x was not applied", a)
+        ok(cmd('remove_filter', {'filter_id': a['id']}, image=False), "remove std_dev_x filter")
         py("_lf_pos = _lf_layer('pos', None, 20, 20)", "_lf_pos.set_lock_position(True)")
         err(cmd('add_filter', {'layer_name': 'pos', 'operation': 'gegl:dropshadow',
                                'grow_layer': True}), "position and size locked",
@@ -382,15 +412,21 @@ def main():
               "apply_* still works next to them")
         return 0
     finally:
-        if os.path.exists(xcf):
-            os.remove(xcf)
+        # Each step on its own, so one failure doesn't skip the others.
+        try:
+            if os.path.exists(xcf):
+                os.remove(xcf)
+        except OSError as e:
+            print(f"  (cleanup) could not remove {xcf}: {e}", file=sys.stderr)
         if made_image:
-            try:
-                py("if _lf_loaded is not None and _lf_loaded.is_valid():\n"
-                   "    _lf_loaded.delete()",
-                   "_lf_img.delete()")
-            except (SystemExit, OSError):
-                print("  (cleanup) could not delete the test image", file=sys.stderr)
+            for what, code in (
+                    ("the loaded XCF", "if _lf_loaded is not None and _lf_loaded.is_valid():\n"
+                                       "    _lf_loaded.delete()"),
+                    ("the test image", "_lf_img.delete()")):
+                try:
+                    py(code)
+                except (SystemExit, OSError):
+                    print(f"  (cleanup) could not delete {what}", file=sys.stderr)
 
 
 if __name__ == '__main__':

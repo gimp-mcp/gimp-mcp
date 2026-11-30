@@ -2776,9 +2776,9 @@ def add_filter(
 
     Unlike the apply_* tools, which bake the effect into the pixels, the filter stays on
     the layer (GIMP shows it under the layer's fx icon): edit_filter changes it,
-    remove_filter takes it off, merge_filters makes the layer's filters permanent. Use
-    this when the effect may need tuning, e.g. a glow or shadow whose strength you'll
-    check with get_image_bitmap.
+    remove_filter takes it off, merge_filters makes the layer's visible filters
+    permanent. Use this when the effect may need tuning, e.g. a glow or shadow whose
+    strength you'll check with get_image_bitmap.
 
     Parameters:
     - operation: A GEGL operation, e.g. "gegl:gaussian-blur", "gegl:dropshadow",
@@ -2795,9 +2795,10 @@ def add_filter(
       SCREEN, OVERLAY, ...)
     - opacity: 0-100 (default 100)
     - visible: False to add it switched off
-    - grow_layer: Enlarge the layer to cover the whole canvas first. A filter can't draw
+    - grow_layer: Also enlarge the layer to cover the whole canvas. A filter can't draw
       outside its layer, so a glow or shadow on a layer that ends at its content is cut
-      off at the layer's edges. Not for text layers, whose text GIMP would then no longer
+      off at the layer's edges. A layer without an alpha channel gets one, so the added
+      area is transparent. Not for text layers, whose text GIMP would then no longer
       change: put the text layer in a layer group with a transparent canvas-sized layer
       and add the filter to the group (gimp_best_practices prompt has the recipe).
       Refused for a layer whose position is locked.
@@ -2872,6 +2873,11 @@ def edit_filter(
     - opacity: 0-100
     - visible: False hides the filter, True shows it again
     Omitted parameters stay as they are.
+
+    GIMP limits when settings, blend mode or opacity change: GIMP's Edit > Undo can't
+    undo the change, and Blending Options set in GIMP's filter dialog (blend space,
+    composite mode) go back to Auto. On gimp:colorize, saturation 0 sets the hue to 0, so give the
+    hue again when raising the saturation.
 
     Returns the filter as list_filters reports it.
     """
