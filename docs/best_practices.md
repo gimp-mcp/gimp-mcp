@@ -102,6 +102,30 @@ Gimp.Drawable.edit_fill(drawable, Gimp.FillType.FOREGROUND)
 
 ---
 
+## ✅ LIVE FILTERS - For Effects You'll Tune
+
+The `apply_*` tools bake an effect into the pixels. When the effect may need adjusting (a glow,
+a shadow, a blur whose strength you'll judge from a snapshot), add it as a live filter instead:
+
+```
+describe_filter(operation="gegl:dropshadow")       # its properties, ranges and defaults
+add_filter(operation="gegl:dropshadow", layer_name="Title",
+           properties={"radius": 12, "color": "#000000", "opacity": 0.6},
+           grow_layer=True)                        # -> {"id": 14, ...}
+get_image_bitmap()                                 # look at it
+edit_filter(filter_id=14, properties={"radius": 20})
+merge_filters(layer_name="Title")                  # only when it should become permanent
+```
+
+- A filter can't draw outside its layer: use `grow_layer=True` for glows and shadows on layers
+  that end at their content, such as text layers (they stay editable).
+- `list_filters` shows a layer's filters with their ids and current settings, also ones added
+  in GIMP or loaded from an XCF. Live filters are saved in XCF files; other formats get the
+  rendered result.
+- Prefer `edit_filter` over removing and re-adding: it keeps the filter's place in the stack.
+
+---
+
 ## Common Recipes
 
 ### Initialization

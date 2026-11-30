@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Live test for the live (non-destructive) filter tools (#109).
+
+Checks that:
+- describe_filter lists the operations a layer filter can use, without GEGL's
+  compositors or GIMP's blend modes and internal operations, and describes one
+  operation's properties;
+- add_filter adds a live filter with its properties, blend mode and opacity, leaves
+  the layer's pixels alone, and list_filters reports it;
+- edit_filter changes a property and keeps the blend mode and opacity, also for a
+  filter loaded from an XCF (whose update() would otherwise reset them to Replace
+  and 100%);
+- bad operations, properties, values and blend modes are errors that change nothing;
+- GIMP enum properties take names and colors take the tools' color formats;
+- locked layers refuse filters, groups take them but can't be merged into;
+- grow_layer enlarges a text layer to the canvas and keeps it editable text;
+- remove_filter and merge_filters work, and apply_gaussian_blur still works on a
+  layer with live filters.
+
+Requires the GIMP MCP plugin running on localhost:9877 (GIMP_MCP_PORT overrides
+the port). With a Snap GIMP, set TMPDIR to a directory under your home (the XCF
+round trip goes through it). Exits 0 on pass, 1 on fail.
+"""
+import json
+import os
+import socket
+import sys
+import tempfile
+
+HOST, PORT = '127.0.0.1', int(os.environ.get('GIMP_MCP_PORT', 9877))
+
+
+def send(msg, timeout=120):
+    """Send one JSON message to the plugin socket and return the decoded reply."""
+    with socket.create_connection((HOST, PORT), timeout=timeout) as s:
+        s.sendall(json.dumps(msg).encode() + b'\n')
+        buf = b''
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+            try:
+                return json.loads(buf.decode())
+            except json.JSONDecodeError:
+                continue
+    return {'status': 'error', 'error': 'parse: ' + buf.decode()[:200]}
+
+
+def cmd(t, params=None, image=True):
+    """Send a {type, params} tool command, for the test image unless image is False."""
+    params = dict(params or {})
+    if image:
+        params['image_index'] = image_index()
+    return send({'type': t, 'params': params})
+
+
+def py(*lines):
+    """Run Python lines in the plugin's persistent context; return the printed output."""
+    r = send({'cmds': list(lines)})
+    if r.get('status') != 'success':
+        fail(f"exec failed: {r.get('error', r)}")
+    return ''.join(r.get('results') or []).strip()
+
+
+def fail(msg):
+    print(f"FAIL: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def check(cond, msg, detail=None):
+    if not cond:
+        fail(f"{msg}: {detail}" if detail is not None else msg)
+
+
+def ok(r, what):
+    check(r.get('status') == 'success', f"{what} failed", r)
+    return r['results']
+
+
+def err(r, text, what):
+    check(r.get('status') == 'error' and text in r.get('error', ''),
+          f"{what} was not an error mentioning {text!r}", r)
+
+
+def image_index():
+    """Return the current index of the test image in Gimp.get_images()."""
+    return int(py("print(next(i for i, im in enumerate(Gimp.get_images()) "
+                  "if im.get_id() == _lf_img.get_id()))"))
+
+
+def filters(layer):
+    return ok(cmd('list_filters', {'layer_name': layer}), f"list_filters {layer}")['filters']
+
+
+def main():
+    made_image = False
+    xcf = os.path.join(tempfile.gettempdir(), f"gimp_mcp_live_filters_{os.getpid()}.xcf")
+    try:
+        py("import json",
+           "from gi.repository import Gegl",
+           "_lf_img = Gimp.Image.new(120, 80, Gimp.ImageBaseType.RGB)",
+           "def _lf_layer(name, parent=None, w=120, h=80):\n"
+           "    _l = Gimp.Layer.new(_lf_img, name, w, h, Gimp.ImageType.RGBA_IMAGE,"
+           " 100, Gimp.LayerMode.NORMAL)\n"
+           "    _lf_img.insert_layer(_l, parent, 0)\n"
+           "    return _l",
+           "_lf_bg = _lf_layer('bg')",
+           "_lf_bg.fill(Gimp.FillType.WHITE)",
+           "_lf_red = _lf_layer('red')",
+           "Gimp.context_push()",
+           "Gimp.context_set_foreground(Gegl.Color.new('#ff0000'))",
+           "_lf_img.select_rectangle(Gimp.ChannelOps.REPLACE, 40, 20, 40, 40)",
+           "_lf_red.edit_fill(Gimp.FillType.FOREGROUND)",
+           "Gimp.Selection.none(_lf_img)",
+           "Gimp.context_pop()")
+        made_image = True
+
+        # describe_filter
+        ops = {o['operation'] for o in ok(cmd('describe_filter', image=False),
+                                          "describe_filter")['operations']}
+        for op in ('gegl:gaussian-blur', 'gegl:dropshadow', 'gimp:levels'):
+            check(op in ops, f"describe_filter does not list {op}")
+        for op in ('gegl:over', 'gegl:gegl', 'gimp:normal', 'gimp:replace', 'gimp:fill-source'):
+            check(op not in ops, f"describe_filter lists {op}, which can't be a layer filter")
+        d = ok(cmd('describe_filter', {'operation': 'dropshadow'}, image=False),
+               "describe_filter dropshadow")
+        props = {p['name']: p for p in d['properties']}
+        check(d['operation'] == 'gegl:dropshadow' and d['title'], "describe_filter details", d)
+        check(props['color']['type'] == 'color' and props['color']['default'] == '#000000',
+              "dropshadow color", props.get('color'))
+        check(props['grow-shape']['type'] == 'choice'
+              and 'circle' in props['grow-shape']['choices'], "dropshadow grow-shape",
+              props.get('grow-shape'))
+        check(props['opacity'] == {**props['opacity'], 'type': 'number', 'minimum': 0.0,
+                                   'maximum': 1.0}, "dropshadow opacity", props.get('opacity'))
+        check('minimum' not in props['x'], "an unbounded minimum was reported", props['x'])
+        err(cmd('describe_filter', {'operation': 'gegl:over'}, image=False),
+            "can't be used as a layer filter", "describe_filter gegl:over")
+        print("PASS: describe_filter lists and describes the operations layer filters can use")
+
+        # add_filter + list_filters
+        before = py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))")
+        f = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:gaussian-blur',
+                                  'properties': {'std-dev-x': 6, 'std-dev-y': 6},
+                                  'name': 'soft', 'blend_mode': 'screen', 'opacity': 60}),
+               "add_filter")
+        check(f['name'] == 'soft' and f['operation'] == 'gegl:gaussian-blur'
+              and f['blend_mode'] == 'SCREEN' and f['opacity'] == 60.0 and f['visible']
+              and f['properties']['std-dev-x'] == 6.0 and f['layer_grown'] is False,
+              "add_filter result", f)
+        blur_id = f['id']
+        check(py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))") == before,
+              "add_filter changed the layer's pixels")
+        listed = filters('red')
+        check(len(listed) == 1 and listed[0]['id'] == blur_id
+              and listed[0]['properties']['std-dev-y'] == 6.0, "list_filters", listed)
+        print("PASS: add_filter adds a live filter, list_filters reports it")
+
+        # edit_filter keeps the blend mode and opacity
+        e = ok(cmd('edit_filter', {'filter_id': blur_id, 'properties': {'std-dev-x': 12}},
+                   image=False), "edit_filter")
+        check(e['properties']['std-dev-x'] == 12.0 and e['blend_mode'] == 'SCREEN'
+              and e['opacity'] == 60.0, "edit_filter changed more than asked", e)
+        e = ok(cmd('edit_filter', {'filter_id': blur_id, 'visible': False, 'opacity': 30},
+                   image=False), "edit_filter visible/opacity")
+        check(not e['visible'] and e['opacity'] == 30.0 and e['blend_mode'] == 'SCREEN',
+              "edit_filter visible/opacity", e)
+        ok(cmd('edit_filter', {'filter_id': blur_id, 'visible': True}, image=False),
+           "edit_filter visible")
+        print("PASS: edit_filter changes only what it is given")
+
+        # The same for a filter this plug-in process didn't create.
+        py("from gi.repository import Gio",
+           f"Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, _lf_img, "
+           f"Gio.File.new_for_path({xcf!r}), None)",
+           f"_lf_loaded = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, "
+           f"Gio.File.new_for_path({xcf!r}))")
+        loaded_id = int(py("print([l for l in _lf_loaded.get_layers() if l.get_name() == 'red']"
+                           "[0].get_filters()[0].get_id())"))
+        e = ok(cmd('edit_filter', {'filter_id': loaded_id, 'properties': {'std-dev-x': 3}},
+                   image=False), "edit_filter on a filter loaded from XCF")
+        check(e['properties']['std-dev-x'] == 3.0 and e['blend_mode'] == 'SCREEN'
+              and e['opacity'] == 30.0, "edit_filter reset a loaded filter's blend mode", e)
+        py("_lf_loaded.delete()")
+        print("PASS: edit_filter keeps a loaded filter's blend mode and opacity")
+
+        # Errors change nothing.
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:over'}),
+            "can't be used as a layer filter", "add_filter gegl:over")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gimp:normal'}),
+            "can't be used as a layer filter", "add_filter gimp:normal")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:gaussian-blur',
+                               'properties': {'nope': 1}}), "has no property 'nope'",
+            "add_filter with an unknown property")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:pixelize',
+                               'properties': {'size-x': 2.5}}), "whole number",
+            "add_filter with a fractional integer")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:dropshadow',
+                               'properties': {'opacity': 3}}), "outside",
+            "add_filter with an out-of-range value")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:dropshadow',
+                               'properties': {'grow-shape': 'blob'}}), "not one of",
+            "add_filter with an unknown choice")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:gaussian-blur',
+                               'blend_mode': 'sideways'}), "or REPLACE",
+            "add_filter with an unknown blend mode")
+        err(cmd('edit_filter', {'filter_id': blur_id,
+                                'properties': {'std-dev-x': 20, 'std-dev-y': -1}},
+                image=False), "outside", "edit_filter with one bad value")
+        listed = filters('red')
+        check(len(listed) == 1 and listed[0]['properties']['std-dev-x'] == 12.0,
+              "a failed add_filter or edit_filter changed the filters", listed)
+        err(cmd('edit_filter', {'filter_id': 999999}, image=False), "No layer filter",
+            "edit_filter with an unknown id")
+        print("PASS: bad operations, properties and values are errors and change nothing")
+
+        # GIMP enums by name, colors in the tools' formats.
+        h = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gimp:hue-saturation',
+                                  'properties': {'range': 'red'}}), "add_filter hue-saturation")
+        check(h['properties']['range'] == 'red', "enum property", h['properties'])
+        s = ok(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:dropshadow',
+                                  'properties': {'color': 'orange', 'grow-shape': 'square'}}),
+               "add_filter dropshadow")
+        check(s['properties']['color'] == '#ffa500' and s['properties']['grow-shape'] == 'square',
+              "color/choice property", s['properties'])
+        check([x['id'] for x in filters('red')] == [s['id'], h['id'], blur_id],
+              "list_filters order (top first)", filters('red'))
+        print("PASS: enum properties take names, colors take the tools' formats")
+
+        # remove_filter
+        r = ok(cmd('remove_filter', {'filter_id': h['id']}, image=False), "remove_filter")
+        check(r['remaining'] == 2 and [x['id'] for x in filters('red')] == [s['id'], blur_id],
+              "remove_filter", r)
+        print("PASS: remove_filter")
+
+        # Locked pixels and groups.
+        py("_lf_red.set_lock_content(True)")
+        err(cmd('add_filter', {'layer_name': 'red', 'operation': 'gegl:gaussian-blur'}),
+            "locked", "add_filter on a locked layer")
+        err(cmd('edit_filter', {'filter_id': blur_id, 'opacity': 10}, image=False),
+            "locked", "edit_filter on a locked layer")
+        err(cmd('remove_filter', {'filter_id': blur_id}, image=False), "locked",
+            "remove_filter on a locked layer")
+        err(cmd('merge_filters', {'layer_name': 'red'}), "locked",
+            "merge_filters on a locked layer")
+        py("_lf_red.set_lock_content(False)")
+        check(len(filters('red')) == 2, "a refused call changed a locked layer's filters")
+        py("_lf_grp = Gimp.GroupLayer.new(_lf_img, 'grp')",
+           "_lf_img.insert_layer(_lf_grp, None, 0)",
+           "_lf_layer('inner', _lf_grp, 20, 20)")
+        ok(cmd('add_filter', {'layer_name': 'grp', 'operation': 'gegl:gaussian-blur'}),
+           "add_filter on a group")
+        err(cmd('add_filter', {'layer_name': 'grp', 'operation': 'gegl:gaussian-blur',
+                               'grow_layer': True}), "layer group", "grow_layer on a group")
+        err(cmd('merge_filters', {'layer_name': 'grp'}), "layer group",
+            "merge_filters on a group")
+        print("PASS: locked layers refuse filters; groups take them but can't be merged into")
+
+        # grow_layer on a text layer
+        py("_lf_txt = Gimp.TextLayer.new(_lf_img, 'Hi', Gimp.context_get_font(), 20,"
+           " Gimp.Unit.pixel())",
+           "_lf_img.insert_layer(_lf_txt, None, 0)",
+           "_lf_txt.set_offsets(30, 25)")
+        g = ok(cmd('add_filter', {'layer_name': _txt_name(), 'operation': 'gegl:dropshadow',
+                                  'grow_layer': True}), "add_filter grow_layer")
+        bounds = json.loads(py("print(json.dumps([_lf_txt.get_offsets()[1:],"
+                               " _lf_txt.get_width(), _lf_txt.get_height(),"
+                               " _lf_txt.is_text_layer(), _lf_txt.get_text()]))"))
+        check(g['layer_grown'] and bounds == [[0, 0], 120, 80, True, 'Hi'],
+              "grow_layer did not enlarge the text layer to the canvas", bounds)
+        print("PASS: grow_layer enlarges a text layer to the canvas and keeps it text")
+
+        # merge_filters, and the apply_* tools next to live filters
+        ok(cmd('apply_gaussian_blur', {'layer_name': 'red', 'radius': 2}),
+           "apply_gaussian_blur on a layer with live filters")
+        check(len(filters('red')) == 2, "apply_gaussian_blur changed the live filters")
+        m = ok(cmd('merge_filters', {'layer_name': 'red'}), "merge_filters")
+        check(m['merged'] == 2 and filters('red') == [], "merge_filters", m)
+        after = py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))")
+        check(after != before, "merge_filters did not change the pixels")
+        err(cmd('merge_filters', {'layer_name': 'red'}), "no filters",
+            "merge_filters with no filters")
+        print("PASS: merge_filters applies the filters; apply_* still works next to them")
+        return 0
+    finally:
+        if os.path.exists(xcf):
+            os.remove(xcf)
+        if made_image:
+            try:
+                py("_lf_img.delete()")
+            except (SystemExit, OSError):
+                print("  (cleanup) could not delete the test image", file=sys.stderr)
+
+
+def _txt_name():
+    return py("print(_lf_txt.get_name())")
+
+
+if __name__ == '__main__':
+    sys.exit(main())

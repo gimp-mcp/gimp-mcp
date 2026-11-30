@@ -322,6 +322,12 @@ Lower-level bitmap fetch with region extraction and scaling. Returns base64-enco
 | `apply_vignette` | Vignette darkening |
 | `apply_noise` | Add noise/grain |
 | `apply_drop_shadow` | Drop shadow effect |
+| `add_filter` | Add a live (non-destructive) GEGL filter that can be changed later |
+| `list_filters` | List a layer's live filters and their settings |
+| `edit_filter` | Change a live filter's settings, blend mode, opacity or visibility |
+| `remove_filter` | Remove a live filter |
+| `merge_filters` | Apply a layer's live filters to its pixels |
+| `describe_filter` | List the operations live filters can use, or one operation's properties |
 
 ### 📁 File Operations
 | Tool | Description |

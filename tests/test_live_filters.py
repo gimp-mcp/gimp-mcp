@@ -1,0 +1,280 @@
+"""Offline test: the live (non-destructive) filter tools (#109).
+
+Checks, with fake filters and property specs, that:
+- property values are checked and converted by type (numbers, whole numbers,
+  booleans, choices, GIMP enums, colors, text), and a bad one changes nothing;
+- operation names are normalized, and blend modes, internal operations and
+  operations needing a second input are refused;
+- edit_filter sets the filter's current blend mode and opacity again before
+  update(), which would otherwise reset them for a filter this process didn't
+  create, and checks everything before it changes anything;
+- add_filter deletes a filter GIMP didn't add, and grows the layer before adding;
+- merge_filters merges with merge_filters(), never merge_filter() on a filter in
+  the stack (which leaves GIMP 3.2.8 to crash on the next merge).
+
+Exits 0 on pass, 1 on fail.
+"""
+import types
+import unittest
+from unittest.mock import Mock, call, patch
+
+from test_pdb_status import install_gi_stub, load_plugin
+
+
+def pspec(gtype, value_type="gdouble", **attrs):
+    """A fake GParamSpec of GType gtype."""
+    spec = types.SimpleNamespace(__gtype__=types.SimpleNamespace(name=gtype),
+                                 value_type=types.SimpleNamespace(name=value_type), **attrs)
+    return spec
+
+
+class Modes:
+    """Gimp.LayerMode stand-in: each mode is its own name."""
+    def __getattr__(self, name):
+        return name
+
+
+# GIMP's own list leaves out gegl:over and the other compositors, but has its
+# blend modes and internal operations.
+AVAILABLE = ["gegl:gaussian-blur", "gegl:dropshadow", "gegl:bump-map",
+             "gimp:normal", "gimp:fill-source", "gimp:levels"]
+
+
+class LiveFilterTests(unittest.TestCase):
+    def setUp(self):
+        install_gi_stub()
+        self.module = load_plugin()
+        self.plugin = self.module.MCPPlugin()
+        gimp = self.module.Gimp
+        drawable_filter = types.SimpleNamespace(
+            operation_get_available=lambda: list(AVAILABLE), new=Mock())
+        for name, value in (("DrawableFilter", drawable_filter), ("LayerMode", Modes())):
+            p = patch.object(gimp, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        self.new_filter = drawable_filter.new
+        flush = patch.object(gimp, "displays_flush", Mock(), create=True)
+        flush.start()
+        self.addCleanup(flush.stop)
+
+    # ── property values ─────────────────────────────────────────────────────
+    def value(self, spec, value):
+        return self.plugin._filter_value("gegl:op", "prop", spec, value)
+
+    def test_numbers_are_checked_against_their_range(self):
+        spec = pspec("GParamDouble", minimum=0.0, maximum=10.0)
+        self.assertEqual(self.value(spec, 4), 4.0)
+        self.assertIsInstance(self.value(spec, 4), float)
+        for bad in (11, -1, float("nan"), "5", True, None):
+            with self.subTest(bad=bad):
+                self.assertRaises(ValueError, self.value, spec, bad)
+
+    def test_integers_take_whole_numbers_only(self):
+        spec = pspec("GParamInt", "gint", minimum=1, maximum=100)
+        self.assertEqual(self.value(spec, 8.0), 8)
+        self.assertRaisesRegex(ValueError, "whole number", self.value, spec, 2.5)
+        self.assertRaisesRegex(ValueError, "outside", self.value, spec, 0)
+
+    def test_booleans_take_only_true_or_false(self):
+        spec = pspec("GParamBoolean", "gboolean")
+        self.assertIs(self.value(spec, False), False)
+        self.assertRaises(ValueError, self.value, spec, 0)
+
+    def test_choices_must_be_known_names(self):
+        choice = Mock()
+        choice.list_nicks.return_value = ["circle", "square"]
+        with patch.object(self.module.Gimp, "param_spec_choice_get_choice",
+                          Mock(return_value=choice), create=True):
+            spec = pspec("GimpParamChoice", "gchararray")
+            self.assertEqual(self.value(spec, "square"), "square")
+            self.assertRaisesRegex(ValueError, "circle, square", self.value, spec, "blob")
+
+    def test_gimp_enums_take_names_and_become_members(self):
+        red = types.SimpleNamespace(value_nick="red")
+        spec = pspec("GParamEnum", "GimpHueRange", enum_class=types.SimpleNamespace(
+            __enum_values__={0: types.SimpleNamespace(value_nick="all"), 1: red}))
+        self.assertIs(self.value(spec, "red"), red)
+        self.assertRaisesRegex(ValueError, "all, red", self.value, spec, "pink")
+
+    def test_colors_take_the_tools_color_formats(self):
+        spec = pspec("GimpParamColor", "GeglColor")
+        # The stub's Gegl.Color.new returns the hex it was given.
+        self.assertEqual(self.value(spec, "orange"), "#ffa500")
+        self.assertRaises(ValueError, self.value, spec, "not-a-color")
+
+    def test_unsupported_types_point_to_call_api(self):
+        spec = pspec("GimpParamCurve", "GimpCurve")
+        self.assertRaisesRegex(ValueError, "call_api", self.value, spec, "x")
+
+    def test_a_bad_property_changes_nothing(self):
+        config = Mock()
+        specs = {"a": pspec("GParamDouble", minimum=0.0, maximum=1.0)}
+        config.find_property.side_effect = specs.get
+        self.assertRaisesRegex(ValueError, "no property 'b'", self.plugin._filter_values,
+                               "gegl:op", config, {"a": 0.5, "b": 1})
+        self.assertRaisesRegex(ValueError, "must be an object", self.plugin._filter_values,
+                               "gegl:op", config, [("a", 1)])
+        config.set_property.assert_not_called()
+        self.assertEqual(self.plugin._filter_values("gegl:op", config, None), [])
+
+    # ── operations and blend modes ─────────────────────────────────────────
+    def test_operation_names(self):
+        self.assertEqual(self.plugin._filter_operation(" Gaussian-Blur "), "gegl:gaussian-blur")
+        self.assertEqual(self.plugin._filter_operation("gimp:levels"), "gimp:levels")
+        for bad in ("gegl:over", "gimp:normal", "gimp:fill-source", "gegl:bump-map",
+                    "gegl:nope", "", None):
+            with self.subTest(bad=bad):
+                self.assertRaises(ValueError, self.plugin._filter_operation, bad)
+        self.assertEqual(self.plugin._filter_operations(),
+                         ["gegl:dropshadow", "gegl:gaussian-blur", "gimp:levels"])
+
+    def test_blend_modes_and_opacity(self):
+        self.assertEqual(self.plugin._filter_blend_mode("replace"), "REPLACE")
+        self.assertEqual(self.plugin._filter_blend_mode("Hard Light"), "HARDLIGHT")
+        self.assertRaisesRegex(ValueError, "or REPLACE", self.plugin._filter_blend_mode, "x")
+        self.assertEqual(self.plugin._filter_opacity(60), 0.6)
+        for bad in (-1, 101, float("nan"), "50", True):
+            with self.subTest(bad=bad):
+                self.assertRaises(ValueError, self.plugin._filter_opacity, bad)
+
+    # ── edit_filter ────────────────────────────────────────────────────────
+    def edit_setup(self):
+        calls = Mock()
+        image, layer, filtr = calls.image, calls.layer, calls.filter
+        filtr.get_operation_name.return_value = "gegl:gaussian-blur"
+        filtr.get_blend_mode.return_value = "SCREEN"
+        filtr.get_opacity.return_value = 0.3
+        config = filtr.get_config.return_value
+        config.find_property.side_effect = {
+            "std-dev-x": pspec("GParamDouble", minimum=0.0, maximum=1500.0)}.get
+        layer.get_lock_content.return_value = False
+        layer.get_parent.return_value = None
+        self.plugin._find_filter = Mock(return_value=(image, layer, filtr))
+        self.plugin._filter_info = Mock(return_value={"id": 7})
+        return calls, config
+
+    def test_edit_filter_keeps_the_current_blend_mode_and_opacity(self):
+        calls, config = self.edit_setup()
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
+        self.assertEqual(result["status"], "success", result)
+        changes = [c for c in calls.mock_calls if c[0] in (
+            "image.undo_group_start", "image.undo_group_end", "filter.set_blend_mode",
+            "filter.set_opacity", "filter.update", "filter.get_config().set_property")]
+        self.assertEqual(changes, [
+            call.image.undo_group_start(),
+            call.filter.get_config().set_property("std-dev-x", 12.0),
+            call.filter.set_blend_mode("SCREEN"),
+            call.filter.set_opacity(0.3),
+            call.filter.update(),
+            call.image.undo_group_end(),
+        ])
+
+    def test_edit_filter_sets_new_blend_mode_and_opacity(self):
+        calls, config = self.edit_setup()
+        self.plugin._edit_filter({"filter_id": 7, "blend_mode": "multiply", "opacity": 50})
+        calls.filter.set_blend_mode.assert_called_once_with("MULTIPLY")
+        calls.filter.set_opacity.assert_called_once_with(0.5)
+
+    def test_edit_filter_checks_everything_before_changing_anything(self):
+        for params in ({"properties": {"std-dev-x": 12, "nope": 1}},
+                       {"properties": {"std-dev-x": -1}},
+                       {"properties": {"std-dev-x": 12}, "opacity": 200},
+                       {"blend_mode": "sideways"},
+                       {"visible": "yes"}):
+            with self.subTest(params=params):
+                calls, config = self.edit_setup()
+                result = self.plugin._edit_filter(dict(params, filter_id=7))
+                self.assertEqual(result["status"], "error", result)
+                config.set_property.assert_not_called()
+                calls.image.undo_group_start.assert_not_called()
+                calls.filter.update.assert_not_called()
+
+    def test_edit_filter_refuses_locked_pixels(self):
+        calls, config = self.edit_setup()
+        calls.layer.get_lock_content.return_value = True
+        result = self.plugin._edit_filter({"filter_id": 7, "opacity": 10})
+        self.assertIn("locked", result.get("error", ""))
+        calls.image.undo_group_start.assert_not_called()
+
+    def test_visibility_alone_skips_update(self):
+        calls, config = self.edit_setup()
+        self.plugin._edit_filter({"filter_id": 7, "visible": False})
+        calls.filter.set_visible.assert_called_once_with(False)
+        calls.filter.update.assert_not_called()
+
+    # ── add_filter ─────────────────────────────────────────────────────────
+    def add_setup(self, appended=True):
+        calls = Mock()
+        image, layer, filtr = calls.image, calls.layer, calls.filter
+        layer.get_lock_content.return_value = False
+        layer.get_parent.return_value = None
+        layer.is_group.return_value = False
+        layer.get_name.return_value = "L"
+        filtr.get_id.return_value = 5
+        filtr.get_config.return_value.find_property.side_effect = {
+            "std-dev-x": pspec("GParamDouble", minimum=0.0, maximum=1500.0)}.get
+        other = Mock()
+        other.get_id.return_value = 99
+        layer.get_filters.return_value = [filtr, other] if appended else [other]
+        self.new_filter.return_value = filtr
+        self.plugin._get_image = Mock(return_value=image)
+        self.plugin._resolve_layer = Mock(return_value=layer)
+        self.plugin._filter_info = Mock(return_value={"id": 5})
+        self.plugin._grow_to_image = Mock(side_effect=lambda *a: calls.grow() or True)
+        return calls
+
+    def test_add_filter_grows_before_adding(self):
+        calls = self.add_setup()
+        result = self.plugin._add_filter({"operation": "gaussian-blur", "grow_layer": True,
+                                          "properties": {"std-dev-x": 4}})
+        self.assertEqual(result["status"], "success", result)
+        self.assertTrue(result["results"]["layer_grown"])
+        order = [c[0] for c in calls.mock_calls if c[0] in (
+            "filter.update", "image.undo_group_start", "grow", "layer.append_filter",
+            "image.undo_group_end")]
+        self.assertEqual(order, ["filter.update", "image.undo_group_start", "grow",
+                                 "layer.append_filter", "image.undo_group_end"])
+        calls.filter.delete.assert_not_called()
+
+    def test_add_filter_deletes_a_filter_gimp_did_not_add(self):
+        calls = self.add_setup(appended=False)
+        result = self.plugin._add_filter({"operation": "gaussian-blur"})
+        self.assertIn("did not add", result.get("error", ""))
+        calls.filter.delete.assert_called_once_with()
+
+    def test_add_filter_deletes_the_filter_after_a_bad_property(self):
+        calls = self.add_setup()
+        result = self.plugin._add_filter({"operation": "gaussian-blur",
+                                          "properties": {"std-dev-x": -5}})
+        self.assertEqual(result["status"], "error")
+        calls.filter.delete.assert_called_once_with()
+        calls.layer.append_filter.assert_not_called()
+        calls.image.undo_group_start.assert_not_called()
+
+    def test_add_filter_refuses_grow_layer_on_a_group(self):
+        calls = self.add_setup()
+        calls.layer.is_group.return_value = True
+        result = self.plugin._add_filter({"operation": "gaussian-blur", "grow_layer": True})
+        self.assertIn("layer group", result.get("error", ""))
+        self.new_filter.assert_not_called()
+
+    # ── merge_filters ──────────────────────────────────────────────────────
+    def test_merge_filters_merges_them_all_at_once(self):
+        calls = self.add_setup()
+        calls.layer.is_group.return_value = False
+        calls.layer.merge_filters.return_value = True
+        result = self.plugin._merge_filters({})
+        self.assertEqual(result["results"]["merged"], 2, result)
+        calls.layer.merge_filters.assert_called_once_with()
+        calls.layer.merge_filter.assert_not_called()
+
+    def test_merge_filters_with_no_filters_is_an_error(self):
+        calls = self.add_setup()
+        calls.layer.get_filters.return_value = []
+        result = self.plugin._merge_filters({})
+        self.assertIn("no filters", result.get("error", ""))
+        calls.image.undo_group_start.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

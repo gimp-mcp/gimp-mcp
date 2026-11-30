@@ -22,7 +22,7 @@ import traceback
 import time
 from pathlib import Path
 from importlib import resources
-from typing import Literal
+from typing import Any, Literal
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("GimpMCPServer")
@@ -2726,6 +2726,210 @@ def apply_noise(
     except Exception as e:
         traceback.print_exc()
         raise Exception(f"apply_noise failed: {e}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Live (non-destructive) filters
+# ─────────────────────────────────────────────────────────────────────────────
+
+@gimp_tool()
+def describe_filter(ctx: Context, operation: str | None = None) -> dict:
+    """List the operations add_filter can use, or describe one operation's properties.
+
+    Parameters:
+    - operation: A GEGL operation such as "gegl:dropshadow" ("dropshadow" works too).
+      Omit it to list every operation a layer filter can use.
+
+    Returns:
+    - Without operation: {operations: [{operation, title}], count}
+    - With operation: {operation, title, description, properties: [{name, type, default,
+      description, minimum, maximum, choices}]}. type is "number", "integer", "boolean",
+      "choice" (one of choices), "color" (any color the other tools take; reported as hex)
+      or "text". minimum/maximum are left out when unbounded. A property with
+      settable: false (a curve, a buffer, ...) can only be set through call_api.
+    """
+    try:
+        conn = get_gimp_connection()
+        result = conn.send_command("describe_filter", {"operation": operation})
+        if result["status"] == "success":
+            return result["results"]
+        raise Exception(result.get("error", "Unknown error"))
+    except Exception as e:
+        traceback.print_exc()
+        raise Exception(f"describe_filter failed: {e}")
+
+
+@gimp_tool()
+def add_filter(
+    ctx: Context,
+    operation: str,
+    properties: dict[str, Any] | None = None,
+    name: str | None = None,
+    blend_mode: str = "REPLACE",
+    opacity: float = 100,
+    visible: bool = True,
+    grow_layer: bool = False,
+    layer_name: str | None = None,
+    image_index: int = 0
+) -> dict:
+    """Add a live (non-destructive) filter to a layer; it can be changed or removed later.
+
+    Unlike the apply_* tools, which bake the effect into the pixels, the filter stays on
+    the layer (GIMP shows it under the layer's fx icon): edit_filter changes it,
+    remove_filter takes it off, merge_filters makes the layer's filters permanent. Use
+    this when the effect may need tuning, e.g. a glow or shadow whose strength you'll
+    check with get_image_bitmap.
+
+    Parameters:
+    - operation: A GEGL operation, e.g. "gegl:gaussian-blur", "gegl:dropshadow",
+      "gegl:inner-glow", "gegl:bloom" ("gaussian-blur" works too). describe_filter with
+      no operation lists them all; GEGL's compositors and GIMP's blend modes can't be
+      layer filters.
+    - properties: The operation's settings, e.g. {"std-dev-x": 8, "std-dev-y": 8};
+      describe_filter lists them with their ranges. Omitted ones keep their defaults.
+      Colors take any color the other tools take ("#ff8000", "orange", ...).
+    - name: Name shown in GIMP (default: the operation name)
+    - blend_mode: How the filter's result combines with the layer: REPLACE (default;
+      the result replaces the layer's pixels) or a layer blend mode (NORMAL, MULTIPLY,
+      SCREEN, OVERLAY, ...)
+    - opacity: 0-100 (default 100)
+    - visible: False to add it switched off
+    - grow_layer: Enlarge the layer to cover the whole canvas first. A filter can't draw
+      outside its layer, so a glow or shadow on a layer that ends at its content (a text
+      layer, for one) is cut off at the layer's edges. Text layers stay editable.
+    - layer_name: Target layer, also inside groups; defaults to the selected layer, else
+      the top layer. Layer groups take filters too.
+    - image_index: Target image index (default 0)
+
+    The new filter goes on top of the layer's filters, so it applies to their result.
+
+    Returns the filter as list_filters reports it (with its id, for edit_filter and
+    remove_filter), plus layer_name and layer_grown.
+    """
+    try:
+        conn = get_gimp_connection()
+        result = conn.send_command("add_filter", {
+            "operation": operation, "properties": properties, "name": name,
+            "blend_mode": blend_mode, "opacity": opacity, "visible": visible,
+            "grow_layer": grow_layer, "layer_name": layer_name, "image_index": image_index,
+        })
+        if result["status"] == "success":
+            return result["results"]
+        raise Exception(result.get("error", "Unknown error"))
+    except Exception as e:
+        traceback.print_exc()
+        raise Exception(f"add_filter failed: {e}")
+
+
+@gimp_tool()
+def list_filters(ctx: Context, layer_name: str | None = None, image_index: int = 0) -> dict:
+    """List a layer's live filters with their current settings.
+
+    Parameters:
+    - layer_name: Layer, also inside groups; defaults to the selected layer, else the
+      top layer
+    - image_index: Target image index (default 0)
+
+    Returns: {layer_name, filters: [{id, name, operation, blend_mode, opacity (0-100),
+    visible, properties}], count}. The top filter, applied last, comes first, as in GIMP.
+    Filters added in GIMP itself or saved in an XCF are listed too. properties leaves
+    out the ones the filter tools can't set (curves, buffers, ...); colors are sRGB hex.
+    """
+    try:
+        conn = get_gimp_connection()
+        result = conn.send_command("list_filters", {
+            "layer_name": layer_name, "image_index": image_index,
+        })
+        if result["status"] == "success":
+            return result["results"]
+        raise Exception(result.get("error", "Unknown error"))
+    except Exception as e:
+        traceback.print_exc()
+        raise Exception(f"list_filters failed: {e}")
+
+
+@gimp_tool()
+def edit_filter(
+    ctx: Context,
+    filter_id: int,
+    properties: dict[str, Any] | None = None,
+    blend_mode: str | None = None,
+    opacity: float | None = None,
+    visible: bool | None = None,
+) -> dict:
+    """Change a live filter's settings, blend mode, opacity or visibility.
+
+    Parameters:
+    - filter_id: The filter's id, from add_filter or list_filters
+    - properties: Settings to change, e.g. {"std-dev-x": 20}; others keep their values
+    - blend_mode: REPLACE or a layer blend mode (NORMAL, MULTIPLY, SCREEN, ...)
+    - opacity: 0-100
+    - visible: False hides the filter, True shows it again
+    Omitted parameters stay as they are.
+
+    Returns the filter as list_filters reports it.
+    """
+    try:
+        conn = get_gimp_connection()
+        result = conn.send_command("edit_filter", {
+            "filter_id": filter_id, "properties": properties, "blend_mode": blend_mode,
+            "opacity": opacity, "visible": visible,
+        })
+        if result["status"] == "success":
+            return result["results"]
+        raise Exception(result.get("error", "Unknown error"))
+    except Exception as e:
+        traceback.print_exc()
+        raise Exception(f"edit_filter failed: {e}")
+
+
+@gimp_tool()
+def remove_filter(ctx: Context, filter_id: int) -> dict:
+    """Remove a live filter from its layer; the layer's pixels are unchanged.
+
+    Parameters:
+    - filter_id: The filter's id, from add_filter or list_filters
+
+    Returns {status, layer_name, remaining}: remaining is how many filters the layer
+    still has.
+    """
+    try:
+        conn = get_gimp_connection()
+        result = conn.send_command("remove_filter", {"filter_id": filter_id})
+        if result["status"] == "success":
+            return result["results"]
+        raise Exception(result.get("error", "Unknown error"))
+    except Exception as e:
+        traceback.print_exc()
+        raise Exception(f"remove_filter failed: {e}")
+
+
+@gimp_tool()
+def merge_filters(ctx: Context, layer_name: str | None = None, image_index: int = 0) -> dict:
+    """Make all of a layer's live filters permanent: apply them to its pixels and remove them.
+
+    All at once, as GIMP's own Merge Filters does: to keep one filter live, remove the
+    others first, or merge before adding it. Layer groups and layers with locked pixels
+    can't be merged into.
+
+    Parameters:
+    - layer_name: Layer, also inside groups; defaults to the selected layer, else the
+      top layer
+    - image_index: Target image index (default 0)
+
+    Returns {status, layer_name, merged}: merged is how many filters were applied.
+    """
+    try:
+        conn = get_gimp_connection()
+        result = conn.send_command("merge_filters", {
+            "layer_name": layer_name, "image_index": image_index,
+        })
+        if result["status"] == "success":
+            return result["results"]
+        raise Exception(result.get("error", "Unknown error"))
+    except Exception as e:
+        traceback.print_exc()
+        raise Exception(f"merge_filters failed: {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

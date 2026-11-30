@@ -13,6 +13,18 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+### Added
+- Live (non-destructive) filters, which stay adjustable after they're added, unlike the
+  `apply_*` tools' baked-in effects (#109). `add_filter` puts any of GIMP's GEGL
+  filters on a layer with its settings, blend mode and opacity; `edit_filter` changes
+  them, `remove_filter` takes the filter off, and `merge_filters` makes a layer's filters
+  permanent. `list_filters` shows a layer's filters, also ones added in GIMP or loaded
+  from an XCF, and `describe_filter` lists the operations and their properties.
+  `add_filter`'s `grow_layer` enlarges the layer first, so a glow or shadow isn't cut off
+  at the layer's edges. Operations that can't be layer filters, such as `gegl:over`, are
+  refused with a clear error instead of GIMP's "constructor returned NULL" (#110).
+  Thanks to @DerGary for the reports these are based on.
+
 ## [0.6.1] - 2026-11-29
 
 ### Fixed
