@@ -3008,9 +3008,12 @@ class MCPPlugin(Gimp.PlugIn):
             op_name     = self._filter_operation(params.get("operation"))
             name        = params.get("name") or op_name
             mode        = self._filter_blend_mode(params.get("blend_mode") or "REPLACE")
-            opacity     = self._filter_opacity(params.get("opacity", 100))
-            visible     = params.get("visible", True)
-            grow_layer  = params.get("grow_layer", False)
+            # None (null in a request) means "not given", as for the other tools.
+            opacity     = self._filter_opacity(100 if params.get("opacity") is None
+                                               else params["opacity"])
+            visible     = True if params.get("visible") is None else params["visible"]
+            grow_layer  = False if params.get("grow_layer") is None \
+                else params["grow_layer"]
             if not isinstance(name, str):
                 raise ValueError(f"name must be a string, got {name!r}")
             if not isinstance(visible, bool) or not isinstance(grow_layer, bool):

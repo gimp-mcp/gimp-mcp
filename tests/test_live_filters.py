@@ -280,6 +280,17 @@ class LiveFilterTests(unittest.TestCase):
                                  "layer.append_filter", "image.undo_group_end"])
         calls.filter.delete.assert_not_called()
 
+    def test_add_filter_takes_null_as_not_given(self):
+        calls = self.add_setup()
+        result = self.plugin._add_filter({"operation": "gaussian-blur", "opacity": None,
+                                          "visible": None, "grow_layer": None,
+                                          "blend_mode": None, "name": None})
+        self.assertEqual(result["status"], "success", result)
+        calls.filter.set_opacity.assert_called_once_with(1.0)
+        calls.filter.set_blend_mode.assert_called_once_with("REPLACE")
+        calls.filter.set_visible.assert_not_called()
+        self.assertFalse(result["results"]["layer_grown"])
+
     def test_add_filter_deletes_a_filter_gimp_did_not_add(self):
         calls = self.add_setup(appended=False)
         result = self.plugin._add_filter({"operation": "gaussian-blur"})

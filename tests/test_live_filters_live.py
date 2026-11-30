@@ -307,10 +307,12 @@ def main():
         ok(cmd('apply_gaussian_blur', {'layer_name': 'red', 'radius': 2}),
            "apply_gaussian_blur on a layer with live filters")
         check(len(filters('red')) == 2, "apply_gaussian_blur changed the live filters")
+        # Read after apply_gaussian_blur, which changed this pixel itself.
+        unmerged = py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))")
         m = ok(cmd('merge_filters', {'layer_name': 'red'}), "merge_filters")
         check(m['merged'] == 2 and filters('red') == [], "merge_filters", m)
         after = py("print(json.dumps(list(_lf_red.get_pixel(41, 21).get_rgba())))")
-        check(after != before, "merge_filters did not change the pixels")
+        check(after != unmerged, "merge_filters did not change the pixels", after)
         err(cmd('merge_filters', {'layer_name': 'red'}), "no filters",
             "merge_filters with no filters")
         print("PASS: merge_filters applies the filters; apply_* still works next to them")
