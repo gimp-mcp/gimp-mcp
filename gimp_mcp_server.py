@@ -2885,8 +2885,8 @@ def edit_filter(
     dialog (blend space, composite mode) go back to Auto. On gimp:colorize, saturation 0 sets the hue to 0,
     so give the hue again when raising the saturation; and on an image whose color
     profile isn't sRGB, changing its hue, saturation, lightness or color can fail:
-    remove the filter and add it again with all its settings, blend mode and opacity
-    instead (it then goes on top of the layer's other filters).
+    remove the filter and add it again with all its settings, blend mode, opacity and
+    visibility instead (it then goes on top of the layer's other filters).
 
     Returns the filter as list_filters reports it.
     """

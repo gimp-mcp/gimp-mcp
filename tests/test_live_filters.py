@@ -223,6 +223,18 @@ class LiveFilterTests(unittest.TestCase):
         self.assertRaises(RuntimeError, self.plugin._current_settings, layer)
         copy.delete.assert_called_once_with()
 
+    def test_current_settings_refuse_a_stack_reordered_while_copying(self):
+        layer, copy = Mock(), Mock()
+        first, second = Mock(), Mock()
+        first.get_id.return_value, second.get_id.return_value = 7, 8
+        # GIMP reorders the two filters between get_filters() and copy().
+        layer.get_filters.side_effect = [[first, second], [second, first]]
+        layer.copy.return_value = copy
+        copy.get_filters.return_value = [Mock(), Mock()]
+        self.assertRaisesRegex(RuntimeError, "changed while they were read",
+                               self.plugin._current_settings, layer)
+        copy.delete.assert_called_once_with()
+
     def test_edit_filter_sets_new_blend_mode_and_opacity(self):
         calls, config = self.edit_setup()
         self.plugin._edit_filter({"filter_id": 7, "blend_mode": "multiply", "opacity": 50})

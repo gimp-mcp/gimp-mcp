@@ -117,6 +117,9 @@ def main():
            "_lf_bg.fill(Gimp.FillType.WHITE)",
            "_lf_red = _lf_layer('red')",
            "Gimp.context_push()",
+           # A pushed context keeps whatever opacity and mode were set before.
+           "Gimp.context_set_opacity(100.0)",
+           "Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)",
            "Gimp.context_set_foreground(Gegl.Color.new('#ff0000'))",
            "_lf_img.select_rectangle(Gimp.ChannelOps.REPLACE, 40, 20, 40, 40)",
            "_lf_red.edit_fill(Gimp.FillType.FOREGROUND)",
@@ -378,16 +381,18 @@ def main():
         print("PASS: grow_layer enlarges layers; refuses text layers and locked positions")
 
         # The text-layer recipe from docs/best_practices.md: the filter goes on a group,
-        # draws past the text box, and the text stays editable.
-        py("image = _lf_img",
-           "text = next(l for l in image.get_layers() if l.get_name() == 'Title')",
-           "group = Gimp.GroupLayer.new(image, 'Title glow')",
-           "image.insert_layer(group, text.get_parent(), image.get_item_position(text))",
-           "pad = Gimp.Layer.new(image, 'pad', image.get_width(), image.get_height(),"
-           " Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)",
-           "image.insert_layer(pad, group, 0)",
-           "pad.fill(Gimp.FillType.TRANSPARENT)",
-           "image.reorder_item(text, group, 0)")
+        # draws past the text box, and the text stays editable. It runs in a function,
+        # so its names (image, text, ...) don't replace a user's in the shared context.
+        py("def _lf_recipe(image):\n"
+           "    text = next(l for l in image.get_layers() if l.get_name() == 'Title')\n"
+           "    group = Gimp.GroupLayer.new(image, 'Title glow')\n"
+           "    image.insert_layer(group, text.get_parent(), image.get_item_position(text))\n"
+           "    pad = Gimp.Layer.new(image, 'pad', image.get_width(), image.get_height(),"
+           " Gimp.ImageType.RGBA_IMAGE, 100, Gimp.LayerMode.NORMAL)\n"
+           "    image.insert_layer(pad, group, 0)\n"
+           "    pad.fill(Gimp.FillType.TRANSPARENT)\n"
+           "    image.reorder_item(text, group, 0)",
+           "_lf_recipe(_lf_img)")
         ok(cmd('add_filter', {'layer_name': 'Title glow', 'operation': 'gegl:dropshadow',
                               'properties': {'x': 40, 'y': 30, 'radius': 0, 'opacity': 1.0}}),
            "add_filter on the recipe's group")

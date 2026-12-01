@@ -113,7 +113,7 @@ add_filter(operation="gegl:dropshadow", layer_name="Title",
            properties={"radius": 12, "color": "#000000", "opacity": 0.6},
            grow_layer=True)                        # -> {"id": 14, ...}; not on a text layer
 get_image_bitmap()                                 # look at it
-edit_filter(filter_id=14, properties={"radius": 20})
+edit_filter(filter_id=14, properties={"radius": 20})  # the id add_filter returned
 merge_filters(layer_name="Title")                  # only when it should become permanent
 ```
 

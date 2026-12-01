@@ -2999,6 +2999,11 @@ class MCPPlugin(Gimp.PlugIn):
             copies = copy.get_filters()
             if len(copies) != len(filters):
                 raise RuntimeError(f"Could not read the filters of {layer.get_name()!r}")
+            # Filters and copies are paired by position: a change to the stack in
+            # GIMP between get_filters() and copy() would pair them wrongly.
+            if [f.get_id() for f in layer.get_filters()] != [f.get_id() for f in filters]:
+                raise RuntimeError(f"The filters of {layer.get_name()!r} changed while they "
+                                   f"were read; try again")
             settings = {}
             for filtr, fresh in zip(filters, copies):
                 config = fresh.get_config()
@@ -3278,8 +3283,9 @@ class MCPPlugin(Gimp.PlugIn):
                             reason += (" (on an image whose color profile isn't sRGB, GIMP "
                                        "changes a drawn colorize filter's hue, saturation "
                                        "and lightness this way; remove the filter and add "
-                                       "it again with all its settings, blend mode and "
-                                       "opacity, which list_filters shows. The new one goes "
+                                       "it again with all its settings, blend mode, "
+                                       "opacity and visibility, which list_filters shows "
+                                       "(pass visible=false if it was hidden). The new one goes "
                                        "on top of the layer's other filters)")
                     except Exception as e:
                         problems = [e]
