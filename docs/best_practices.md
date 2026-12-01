@@ -285,8 +285,10 @@ avoid them; in `call_api` code:
   ```
   With `Procedure.run()`: `config.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)`.
   The `export_image` and `save_xcf` tools already do this.
-- **Report with `print()`, not `Gimp.message()`.** `print()` returns the text to you;
-  `Gimp.message()` shows a message window in GIMP unless its Error Console is open.
+- **Report with `print()`, not `Gimp.message()`.** In `pyGObject-console` mode, `print()`
+  returns the text to you; in `pyGObject-eval` mode, use the expression itself, since its
+  value is what comes back (`print()` returns `"None"` there). `Gimp.message()` shows a
+  message window in GIMP unless its Error Console is open.
 - **Check filter operations first.** Before creating a `Gimp.DrawableFilter` yourself, check
   with `describe_filter` that the operation can be a layer filter, or use `add_filter`,
   which checks it for you.

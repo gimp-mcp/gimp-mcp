@@ -35,8 +35,8 @@ right command when the versions differ.
 - The `call_api` description and the `gimp_best_practices` prompt list the calls that can
   open a dialog in GIMP and wait for someone to close it, and how to avoid them (#110):
   set `run-mode` to `Gimp.RunMode.NONINTERACTIVE` (`gimp-file-save`, `gimp-file-load`,
-  `gimp-xcf-save` and `gimp-xcf-load` default to interactive), report with `print()`
-  instead of `Gimp.message()`, and check an operation with `describe_filter` before
+  `gimp-xcf-save` and `gimp-xcf-load` default to interactive), report with `print()` (or,
+  in `pyGObject-eval` mode, the expression's value) instead of `Gimp.message()`, and check an operation with `describe_filter` before
   creating a `Gimp.DrawableFilter` yourself.
 
 ## [0.6.1] - 2026-11-29
