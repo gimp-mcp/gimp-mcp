@@ -27,7 +27,8 @@ right command when the versions differ.
   (such as `gimp:colorize`'s hue when its color disagrees) is an error, not a silent
   success. Operations that can't be layer filters, such as `gegl:over`, are refused
   with a clear error instead of GIMP's "constructor returned NULL" (#110). GIMP's
-  Edit > Undo can't undo `edit_filter`'s changes to settings, blend mode or opacity.
+  Edit > Undo can't undo `edit_filter`'s changes (settings, blend mode, opacity or
+  visibility).
   Thanks to @DerGary for the reports these are based on.
 
 ## [0.6.1] - 2026-11-29

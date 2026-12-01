@@ -3221,6 +3221,10 @@ class MCPPlugin(Gimp.PlugIn):
             current = self._current_settings(layer)[filtr.get_id()]
             values = self._linked_values(op_name, values, current)
             old_mode, old_opacity = filtr.get_blend_mode(), filtr.get_opacity()
+            # The settings to report: the check's read after a change, else these
+            # (visibility doesn't change them). No read follows the edit, so none can
+            # fail once the edit is made and checked.
+            after = current
             image.undo_group_start()
             try:
                 if values or mode is not None or opacity is not None:
@@ -3240,8 +3244,8 @@ class MCPPlugin(Gimp.PlugIn):
                     filtr.set_opacity(opacity if opacity is not None else old_opacity)
                     filtr.update()
                     try:
-                        problems = self._not_applied(
-                            values, self._current_settings(layer)[filtr.get_id()])
+                        after = self._current_settings(layer)[filtr.get_id()]
+                        problems = self._not_applied(values, after)
                         reason = f"GIMP didn't keep the requested settings: {'; '.join(problems)}"
                         if problems and op_name == "gimp:colorize":
                             # GIMP 3.2.8 reports colorize's color from sRGB, but once
@@ -3256,7 +3260,8 @@ class MCPPlugin(Gimp.PlugIn):
                         problems = [e]
                         reason = f"Could not read the new settings back: {e}"
                     if problems:
-                        # Put the filter back as it was.
+                        # Put the settings, blend mode and opacity back. Blending
+                        # Options can't be: update() has already reset them to Auto.
                         try:
                             for key, value in current.items():
                                 config.set_property(key, value)
@@ -3267,14 +3272,16 @@ class MCPPlugin(Gimp.PlugIn):
                             raise RuntimeError(f"{reason}. Restoring the previous settings "
                                                f"failed too ({e}), so the filter may have "
                                                f"changed") from e
-                        raise ValueError(f"{reason}. The filter is unchanged")
+                        raise ValueError(
+                            f"{reason}. The filter's settings, blend mode and opacity are "
+                            f"back as they were; Blending Options set in GIMP's filter "
+                            f"dialog are reset to Auto, as by every edit")
                 if visible is not None:
                     filtr.set_visible(visible)
             finally:
                 image.undo_group_end()
             Gimp.displays_flush()
-            current = self._current_settings(layer)[filtr.get_id()]
-            return {"status": "success", "results": dict(self._filter_info(filtr, current),
+            return {"status": "success", "results": dict(self._filter_info(filtr, after),
                                                          status="success")}
         except Exception as e:
             return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}

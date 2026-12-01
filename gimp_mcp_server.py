@@ -2868,16 +2868,18 @@ def edit_filter(
     Parameters:
     - filter_id: The filter's id, from add_filter or list_filters
     - properties: Settings to change, e.g. {"std-dev-x": 20}; others keep their values.
-      If GIMP doesn't keep a value as given, the filter is left as it was and the error
-      says which.
+      If GIMP doesn't keep a value as given, the filter's settings, blend mode and opacity
+      are put back and the error says which (Blending Options still go back to Auto, see
+      below).
     - blend_mode: REPLACE or a layer blend mode (NORMAL, MULTIPLY, SCREEN, ...)
     - opacity: 0-100
     - visible: False hides the filter, True shows it again
     Omitted parameters stay as they are.
 
-    GIMP limits when settings, blend mode or opacity change: GIMP's Edit > Undo can't
-    undo the change, and Blending Options set in GIMP's filter dialog (blend space,
-    composite mode) go back to Auto. On gimp:colorize, saturation 0 sets the hue to 0,
+    GIMP's Edit > Undo can't undo an edit: after a change to settings, blend mode or
+    opacity, the first Undo changes nothing, and a visibility change adds no Undo step.
+    When settings, blend mode or opacity change, Blending Options set in GIMP's filter
+    dialog (blend space, composite mode) go back to Auto. On gimp:colorize, saturation 0 sets the hue to 0,
     so give the hue again when raising the saturation; and on an image whose color
     profile isn't sRGB, changing its hue, saturation, lightness or color can fail:
     remove the filter and add it again with all its settings, blend mode and opacity

@@ -436,11 +436,41 @@ class LiveFilterTests(unittest.TestCase):
         result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12},
                                            "opacity": 90})
         self.assertIn("Could not read the new settings back", result.get("error", ""))
-        self.assertIn("The filter is unchanged", result.get("error", ""))
+        self.assertIn("settings, blend mode and opacity are back as they were",
+                      result.get("error", ""))
+        self.assertIn("Blending Options", result.get("error", ""))
         self.assertEqual(self.gimp_has, {"std-dev-x": 6.0, "std-dev-y": 20.0})
         self.assertEqual(calls.filter.set_opacity.call_args_list, [call(0.9), call(0.3)])
         self.assertEqual(calls.filter.update.call_count, 2)
         calls.image.undo_group_end.assert_called_once_with()
+
+    def test_edit_filter_reports_the_settings_it_checked(self):
+        calls, config = self.edit_setup()
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12},
+                                           "visible": False})
+        self.assertEqual(result["status"], "success", result)
+        # Read once before the edit and once to check it; the check's read is reported,
+        # so no read can fail after the edit has been checked.
+        self.assertEqual(self.plugin._current_settings.call_count, 2)
+        self.plugin._filter_info.assert_called_once_with(
+            calls.filter, {"std-dev-x": 12.0, "std-dev-y": 20.0})
+
+    def test_edit_filter_reads_nothing_after_a_visibility_change(self):
+        calls, config = self.edit_setup()
+        reads = []
+
+        def current_settings(layer):
+            reads.append(calls.filter.set_visible.called)
+            return {7: dict(self.gimp_has)}
+        self.plugin._current_settings = Mock(side_effect=current_settings)
+        result = self.plugin._edit_filter({"filter_id": 7, "visible": False})
+        self.assertEqual(result["status"], "success", result)
+        # One read, before the change; it is the one reported.
+        self.assertEqual(reads, [False])
+        calls.filter.set_visible.assert_called_once_with(False)
+        calls.filter.update.assert_not_called()
+        self.plugin._filter_info.assert_called_once_with(
+            calls.filter, {"std-dev-x": 6.0, "std-dev-y": 20.0})
 
     def test_a_colorize_edit_gimp_did_not_keep_suggests_adding_it_again(self):
         calls, config = self.edit_setup()
