@@ -2940,6 +2940,22 @@ class MCPPlugin(Gimp.PlugIn):
                 problems.append(f"{key}: asked {asked!r}, GIMP has {got!r}")
         return problems
 
+    def _mode_opacity_not_kept(self, filtr, mode, opacity):
+        """Like _not_applied, for a filter's blend mode and opacity (0-1).
+
+        The getters ask GIMP, unlike the setters, which only change what this
+        process's next update() sends.
+        """
+        problems = []
+        got_mode, got_opacity = filtr.get_blend_mode(), filtr.get_opacity()
+        if got_mode != mode:
+            problems.append(f"blend_mode: asked {self._blend_mode_to_string(mode)}, "
+                            f"GIMP has {self._blend_mode_to_string(got_mode)}")
+        if not math.isclose(got_opacity, opacity, rel_tol=1e-6, abs_tol=1e-6):
+            problems.append(f"opacity: asked {round(opacity * 100, 4)}, "
+                            f"GIMP has {round(got_opacity * 100, 4)}")
+        return problems
+
     @staticmethod
     def _color_hex(color):
         """Gegl.Color -> "#rrggbb", or "#rrggbbaa" when not fully opaque."""
@@ -3246,8 +3262,12 @@ class MCPPlugin(Gimp.PlugIn):
                     try:
                         after = self._current_settings(layer)[filtr.get_id()]
                         problems = self._not_applied(values, after)
+                        colorize = bool(problems) and op_name == "gimp:colorize"
+                        problems += self._mode_opacity_not_kept(
+                            filtr, mode if mode is not None else old_mode,
+                            opacity if opacity is not None else old_opacity)
                         reason = f"GIMP didn't keep the requested settings: {'; '.join(problems)}"
-                        if problems and op_name == "gimp:colorize":
+                        if colorize:
                             # GIMP 3.2.8 reports colorize's color from sRGB, but once
                             # the filter is drawn it sets it in the image's color space.
                             reason += (" (on an image whose color profile isn't sRGB, GIMP "
@@ -3260,11 +3280,10 @@ class MCPPlugin(Gimp.PlugIn):
                         problems = [e]
                         reason = f"Could not read the new settings back: {e}"
                     if problems:
-                        # Put the settings, blend mode and opacity back, and read the
-                        # settings back: GIMP can change values without an error.
-                        # Blending Options can't be put back: update() has already
-                        # reset them to Auto. Blend mode and opacity can't be read
-                        # back (libgimp's getters return this process's own values).
+                        # Put the settings, blend mode and opacity back, and read them
+                        # back: GIMP can change values without an error. Blending
+                        # Options can't be put back: update() has already reset them
+                        # to Auto.
                         try:
                             for key, value in current.items():
                                 config.set_property(key, value)
@@ -3273,6 +3292,7 @@ class MCPPlugin(Gimp.PlugIn):
                             filtr.update()
                             off = self._not_applied(
                                 current.items(), self._current_settings(layer)[filtr.get_id()])
+                            off += self._mode_opacity_not_kept(filtr, old_mode, old_opacity)
                         except Exception as e:
                             raise RuntimeError(f"{reason}. Restoring the previous settings "
                                                f"failed too ({e}), so the filter may have "
@@ -3282,10 +3302,12 @@ class MCPPlugin(Gimp.PlugIn):
                                                f"didn't work either ({'; '.join(off)}), so "
                                                f"the filter may have changed")
                         raise ValueError(
-                            f"{reason}. The filter's settings are back as they were (read "
-                            f"back to check), and its blend mode and opacity were set back; "
-                            f"Blending Options set in GIMP's filter dialog are reset to "
-                            f"Auto, as by every edit")
+                            f"{reason}. The filter's settings, blend mode and opacity are "
+                            f"back as they were: read back and compared as list_filters "
+                            f"reports them (numbers to 6 decimal places, colors as 8-bit "
+                            f"hex; properties the tools can't set, such as a curve, aren't "
+                            f"compared). Blending Options set in GIMP's filter dialog are "
+                            f"reset to Auto, as by every edit")
                 if visible is not None:
                     filtr.set_visible(visible)
             finally:

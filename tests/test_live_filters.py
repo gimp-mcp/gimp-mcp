@@ -159,8 +159,15 @@ class LiveFilterTests(unittest.TestCase):
         calls = Mock()
         image, layer, filtr = calls.image, calls.layer, calls.filter
         filtr.get_operation_name.return_value = "gegl:gaussian-blur"
-        filtr.get_blend_mode.return_value = "SCREEN"
-        filtr.get_opacity.return_value = 0.3
+        # The setters change what this process's update() sends; the getters ask
+        # GIMP, which has what the last update() sent.
+        self.gimp_filter = {"mode": "SCREEN", "opacity": 0.3}
+        local = dict(self.gimp_filter)
+        filtr.set_blend_mode.side_effect = lambda mode: local.__setitem__("mode", mode)
+        filtr.set_opacity.side_effect = lambda opacity: local.__setitem__("opacity", opacity)
+        filtr.update.side_effect = lambda: self.gimp_filter.update(local)
+        filtr.get_blend_mode.side_effect = lambda: self.gimp_filter["mode"]
+        filtr.get_opacity.side_effect = lambda: self.gimp_filter["opacity"]
         config = filtr.get_config.return_value
         config.find_property.side_effect = {
             "std-dev-x": pspec("GParamDouble", name="std-dev-x", minimum=0.0,
@@ -436,7 +443,9 @@ class LiveFilterTests(unittest.TestCase):
         result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12},
                                            "opacity": 90})
         self.assertIn("Could not read the new settings back", result.get("error", ""))
-        self.assertIn("settings are back as they were (read back to check)",
+        self.assertIn("settings, blend mode and opacity are back as they were: read back",
+                      result.get("error", ""))
+        self.assertIn("numbers to 6 decimal places, colors as 8-bit hex",
                       result.get("error", ""))
         self.assertIn("Blending Options", result.get("error", ""))
         self.assertEqual(self.gimp_has, {"std-dev-x": 6.0, "std-dev-y": 20.0})
@@ -457,6 +466,31 @@ class LiveFilterTests(unittest.TestCase):
         self.assertNotIn("back as they were", error)
         self.assertEqual(calls.filter.update.call_count, 2)
         calls.image.undo_group_end.assert_called_once_with()
+
+    def test_edit_filter_puts_the_filter_back_when_gimp_changes_the_opacity(self):
+        calls, config = self.edit_setup()
+        # GIMP ends up with another opacity than the one sent.
+        update = calls.filter.update.side_effect
+        calls.filter.update.side_effect = lambda: (
+            update(), self.gimp_filter.__setitem__(
+                "opacity", 0.25 if self.gimp_filter["opacity"] == 0.9 else
+                self.gimp_filter["opacity"]))
+        result = self.plugin._edit_filter({"filter_id": 7, "opacity": 90})
+        self.assertIn("opacity: asked 90.0, GIMP has 25.0", result.get("error", ""))
+        self.assertIn("are back as they were", result.get("error", ""))
+        self.assertEqual(self.gimp_filter, {"mode": "SCREEN", "opacity": 0.3})
+
+    def test_edit_filter_says_when_gimp_does_not_take_the_old_blend_mode_back(self):
+        calls, config = self.edit_setup()
+        # GIMP keeps neither the new blend mode nor the old one put back.
+        update = calls.filter.update.side_effect
+        calls.filter.update.side_effect = lambda: (
+            update(), self.gimp_filter.__setitem__("mode", "NORMAL"))
+        result = self.plugin._edit_filter({"filter_id": 7, "blend_mode": "multiply"})
+        error = result.get("error", "")
+        self.assertIn("blend_mode: asked MULTIPLY, GIMP has NORMAL", error)
+        self.assertIn("didn't work either (blend_mode: asked SCREEN, GIMP has NORMAL)", error)
+        self.assertIn("may have changed", error)
 
     def test_edit_filter_says_when_reading_the_old_settings_back_fails(self):
         calls, config = self.edit_setup()
