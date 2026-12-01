@@ -269,6 +269,28 @@ Check `get_context_state()` before operations that depend on settings:
 - Before executing any API command you haven't verified, consult the documentation at https://developer.gimp.org/api/3.0/libgimp/
 - After executing a command, verify GIMP responded with a successful message, e.g., `{"status": "success", "results": ["", "", ...]}`
 
+### Avoid Dialogs in GIMP
+A dialog in GIMP waits for someone to close it, which stops unattended work. The MCP tools
+avoid them; in `call_api` code:
+- **Run procedures non-interactively.** When a GIMP procedure has a `run-mode` argument, set
+  it to `Gimp.RunMode.NONINTERACTIVE`. `gimp-file-save`, `gimp-file-load`, `gimp-xcf-save`
+  and `gimp-xcf-load` default to interactive: they open the file format's dialog and the
+  call waits until it's closed. The `Gimp.file_save()`/`Gimp.file_load()` wrappers take the
+  run mode as their first argument. They return False or None when they fail, without an
+  error, so check the result:
+  ```python
+  ["from gi.repository import Gio",
+   "if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, image1, Gio.File.new_for_path('/path/to/out.png'), None):\n    raise RuntimeError(Gimp.get_pdb().get_last_error())",
+   "image2 = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path('/path/to/in.png'))\nif image2 is None:\n    raise RuntimeError(Gimp.get_pdb().get_last_error())"]
+  ```
+  With `Procedure.run()`: `config.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)`.
+  The `export_image` and `save_xcf` tools already do this.
+- **Report with `print()`, not `Gimp.message()`.** `print()` returns the text to you;
+  `Gimp.message()` shows a message window in GIMP unless its Error Console is open.
+- **Check filter operations first.** Before creating a `Gimp.DrawableFilter` yourself, check
+  with `describe_filter` that the operation can be a layer filter, or use `add_filter`,
+  which checks it for you.
+
 ### Display Updates
 - After drawing operations, always call `Gimp.displays_flush()`
 - After selection operations for drawing, unselect with `Gimp.Selection.none(image)`
