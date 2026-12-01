@@ -3260,22 +3260,32 @@ class MCPPlugin(Gimp.PlugIn):
                         problems = [e]
                         reason = f"Could not read the new settings back: {e}"
                     if problems:
-                        # Put the settings, blend mode and opacity back. Blending
-                        # Options can't be: update() has already reset them to Auto.
+                        # Put the settings, blend mode and opacity back, and read the
+                        # settings back: GIMP can change values without an error.
+                        # Blending Options can't be put back: update() has already
+                        # reset them to Auto. Blend mode and opacity can't be read
+                        # back (libgimp's getters return this process's own values).
                         try:
                             for key, value in current.items():
                                 config.set_property(key, value)
                             filtr.set_blend_mode(old_mode)
                             filtr.set_opacity(old_opacity)
                             filtr.update()
+                            off = self._not_applied(
+                                current.items(), self._current_settings(layer)[filtr.get_id()])
                         except Exception as e:
                             raise RuntimeError(f"{reason}. Restoring the previous settings "
                                                f"failed too ({e}), so the filter may have "
                                                f"changed") from e
+                        if off:
+                            raise RuntimeError(f"{reason}. Restoring the previous settings "
+                                               f"didn't work either ({'; '.join(off)}), so "
+                                               f"the filter may have changed")
                         raise ValueError(
-                            f"{reason}. The filter's settings, blend mode and opacity are "
-                            f"back as they were; Blending Options set in GIMP's filter "
-                            f"dialog are reset to Auto, as by every edit")
+                            f"{reason}. The filter's settings are back as they were (read "
+                            f"back to check), and its blend mode and opacity were set back; "
+                            f"Blending Options set in GIMP's filter dialog are reset to "
+                            f"Auto, as by every edit")
                 if visible is not None:
                     filtr.set_visible(visible)
             finally:

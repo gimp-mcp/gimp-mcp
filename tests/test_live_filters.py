@@ -424,25 +424,55 @@ class LiveFilterTests(unittest.TestCase):
 
     def test_edit_filter_puts_the_filter_back_when_reading_it_back_fails(self):
         calls, config = self.edit_setup()
-        reads = iter([{7: dict(self.gimp_has)}])
+        reads = iter([True, False, True])
 
         def current_settings(layer):
-            # The first read (before the edit) works, the check after it fails.
-            try:
-                return next(reads)
-            except StopIteration:
-                raise RuntimeError("Could not read the filters") from None
+            # The read before the edit works, the check after it fails, and the
+            # check after putting the filter back works.
+            if not next(reads):
+                raise RuntimeError("Could not read the filters")
+            return {7: dict(self.gimp_has)}
         self.plugin._current_settings = Mock(side_effect=current_settings)
         result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12},
                                            "opacity": 90})
         self.assertIn("Could not read the new settings back", result.get("error", ""))
-        self.assertIn("settings, blend mode and opacity are back as they were",
+        self.assertIn("settings are back as they were (read back to check)",
                       result.get("error", ""))
         self.assertIn("Blending Options", result.get("error", ""))
         self.assertEqual(self.gimp_has, {"std-dev-x": 6.0, "std-dev-y": 20.0})
         self.assertEqual(calls.filter.set_opacity.call_args_list, [call(0.9), call(0.3)])
         self.assertEqual(calls.filter.update.call_count, 2)
         calls.image.undo_group_end.assert_called_once_with()
+
+    def test_edit_filter_says_when_gimp_does_not_take_the_old_settings_back(self):
+        calls, config = self.edit_setup()
+        # GIMP keeps neither the new value nor the old one put back.
+        config.set_property.side_effect = lambda key, value: self.gimp_has.__setitem__(
+            key, {12.0: 1.0, 6.0: 5.0}.get(value, value))
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
+        error = result.get("error", "")
+        self.assertIn("std-dev-x: asked 12.0, GIMP has 1.0", error)
+        self.assertIn("didn't work either (std-dev-x: asked 6.0, GIMP has 5.0)", error)
+        self.assertIn("may have changed", error)
+        self.assertNotIn("back as they were", error)
+        self.assertEqual(calls.filter.update.call_count, 2)
+        calls.image.undo_group_end.assert_called_once_with()
+
+    def test_edit_filter_says_when_reading_the_old_settings_back_fails(self):
+        calls, config = self.edit_setup()
+        config.set_property.side_effect = lambda key, value: self.gimp_has.__setitem__(
+            key, 1.0 if value == 12.0 else value)
+        reads = iter([True, True, False])
+
+        def current_settings(layer):
+            if not next(reads):
+                raise RuntimeError("no filters")
+            return {7: dict(self.gimp_has)}
+        self.plugin._current_settings = Mock(side_effect=current_settings)
+        result = self.plugin._edit_filter({"filter_id": 7, "properties": {"std-dev-x": 12}})
+        self.assertIn("Restoring the previous settings failed too (no filters)",
+                      result.get("error", ""))
+        self.assertIn("may have changed", result.get("error", ""))
 
     def test_edit_filter_reports_the_settings_it_checked(self):
         calls, config = self.edit_setup()

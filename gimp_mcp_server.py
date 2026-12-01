@@ -2868,9 +2868,10 @@ def edit_filter(
     Parameters:
     - filter_id: The filter's id, from add_filter or list_filters
     - properties: Settings to change, e.g. {"std-dev-x": 20}; others keep their values.
-      If GIMP doesn't keep a value as given, the filter's settings, blend mode and opacity
-      are put back and the error says which (Blending Options still go back to Auto, see
-      below).
+      If GIMP doesn't keep a value as given, the error says which, and the filter's
+      settings, blend mode and opacity are put back; the settings are read back to check,
+      and if they can't be restored the error says the filter may have changed
+      (Blending Options still go back to Auto, see below).
     - blend_mode: REPLACE or a layer blend mode (NORMAL, MULTIPLY, SCREEN, ...)
     - opacity: 0-100
     - visible: False hides the filter, True shows it again
