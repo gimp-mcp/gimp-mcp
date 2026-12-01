@@ -9,7 +9,8 @@ Checks, with fake filters and property specs, that:
   before update(), which would otherwise send stale or default values back to
   GIMP, and checks everything before it changes anything; current settings are
   read from a copy of the layer;
-- add_filter deletes a filter GIMP didn't add, and grows the layer before adding;
+- add_filter deletes a filter GIMP didn't add, and grows the layer only after the
+  filter is added and checked;
 - merge_filters merges with merge_filters(), never merge_filter() on a filter in
   the stack (which leaves GIMP 3.2.8 to crash on the next merge).
 
@@ -445,7 +446,7 @@ class LiveFilterTests(unittest.TestCase):
         self.assertIn("Could not read the new settings back", result.get("error", ""))
         self.assertIn("settings, blend mode and opacity are back as they were: read back",
                       result.get("error", ""))
-        self.assertIn("numbers to 6 decimal places, colors as 8-bit hex",
+        self.assertIn("numbers to within a millionth, colors as 8-bit hex",
                       result.get("error", ""))
         self.assertIn("Blending Options", result.get("error", ""))
         self.assertEqual(self.gimp_has, {"std-dev-x": 6.0, "std-dev-y": 20.0})
@@ -507,6 +508,17 @@ class LiveFilterTests(unittest.TestCase):
         self.assertIn("Restoring the previous settings failed too (no filters)",
                       result.get("error", ""))
         self.assertIn("may have changed", result.get("error", ""))
+
+    def test_not_applied_accepts_float32_noise_across_a_rounding_boundary(self):
+        # GIMP hands back colorize's values as float32: 0.1234565 comes back as
+        # 0.12345650047..., which rounds to another sixth decimal.
+        self.assertEqual(self.plugin._not_applied([("hue", 0.1234565)],
+                                                  {"hue": 0.12345650047}), [])
+        self.assertEqual(self.plugin._not_applied([("hue", 0.3)],
+                                                  {"hue": 0.30000001192092896}), [])
+        # A real difference is still one.
+        self.assertEqual(self.plugin._not_applied([("hue", 0.3)], {"hue": 0.3001}),
+                         ["hue: asked 0.3, GIMP has 0.3001"])
 
     def test_edit_filter_reports_the_settings_it_checked(self):
         calls, config = self.edit_setup()

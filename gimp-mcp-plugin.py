@@ -2931,9 +2931,14 @@ class MCPPlugin(Gimp.PlugIn):
         """["name: asked X, GIMP has Y"] for values GIMP didn't keep, from _current_settings()."""
         problems = []
         for key, value in values:
-            asked, got = self._filter_json(value), self._filter_json(settings.get(key))
-            if isinstance(asked, float) and isinstance(got, (int, float)):
-                same = math.isclose(asked, got, rel_tol=1e-6, abs_tol=1e-6)
+            raw = settings.get(key)
+            asked, got = self._filter_json(value), self._filter_json(raw)
+            if isinstance(asked, float) and isinstance(raw, (int, float)) \
+                    and not isinstance(raw, bool):
+                # The unrounded values: GIMP can hand back float32 noise
+                # (gimp:colorize's 0.3 comes back as 0.30000001192...), and
+                # rounding first could put two such values a step apart.
+                same = math.isclose(value, raw, rel_tol=1e-6, abs_tol=1e-6)
             else:
                 same = asked == got
             if not same:
@@ -3304,7 +3309,7 @@ class MCPPlugin(Gimp.PlugIn):
                         raise ValueError(
                             f"{reason}. The filter's settings, blend mode and opacity are "
                             f"back as they were: read back and compared as list_filters "
-                            f"reports them (numbers to 6 decimal places, colors as 8-bit "
+                            f"reports them (numbers to within a millionth, colors as 8-bit "
                             f"hex; properties the tools can't set, such as a curve, aren't "
                             f"compared). Blending Options set in GIMP's filter dialog are "
                             f"reset to Auto, as by every edit")

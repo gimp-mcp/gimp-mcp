@@ -2870,7 +2870,7 @@ def edit_filter(
     - properties: Settings to change, e.g. {"std-dev-x": 20}; others keep their values.
       If GIMP doesn't keep a value as given (also blend_mode or opacity), the error says
       which, and the filter's settings, blend mode and opacity are put back and read
-      back to check, compared as list_filters reports them (numbers to 6 decimal places,
+      back to check, compared as list_filters reports them (numbers to within a millionth,
       colors as 8-bit hex; properties the tools can't set, such as a curve, aren't
       compared). If they can't be restored, the error says the filter may have changed.
       Blending Options still go back to Auto, see below.
