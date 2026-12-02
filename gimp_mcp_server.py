@@ -2,7 +2,8 @@
 # GIMP MCP Server Script — improved fork
 # Adds: new_canvas, check_server, restart_server, no bitmap size restrictions
 
-from mcp.server.fastmcp import FastMCP, Context, Image
+from mcp.server.mcpserver import MCPServer, Context, Image
+from mcp.server.mcpserver.exceptions import ToolError
 import argparse
 import asyncio
 import concurrent.futures
@@ -196,10 +197,10 @@ def _read_doc(name):
     return resources.files("gimp_mcp_docs").joinpath(name).read_text(encoding="utf-8")
 
 # MCP server
-mcp = FastMCP("GimpMCP", instructions="GIMP integration through MCP — with new_canvas, check_server, restart_server")
+mcp = MCPServer("GimpMCP", version=SERVER_VERSION, instructions="GIMP integration through MCP — with new_canvas, check_server, restart_server")
 
 # Tool bodies block on socket I/O to the plugin, so they run on one worker thread
-# instead of on FastMCP's event loop (issue #83). The event loop stays free to answer
+# instead of on the MCP server's event loop (issue #83). The event loop stays free to answer
 # pings and handle cancellation while GIMP works.
 #
 # The single worker takes calls from a FIFO queue, so they reach GIMP one at a time, in
@@ -256,7 +257,7 @@ class _GimpCallWaiter(asyncio.Future):
 def gimp_tool(*tool_args, **tool_kwargs):
     """Like @mcp.tool(), but runs the blocking tool body on the GIMP worker thread.
 
-    FastMCP gets an async wrapper; the module keeps the plain sync function, so
+    The MCP server gets an async wrapper; the module keeps the plain sync function, so
     tools can still call each other (restart_server -> check_server) and tests can
     call them directly.
     """
@@ -266,7 +267,13 @@ def gimp_tool(*tool_args, **tool_kwargs):
             call = concurrent.futures.Future()
             waiter = _GimpCallWaiter(call)
             _gimp_calls.put((call, fn, args, kwargs))
-            return await waiter
+            try:
+                return await waiter
+            except Exception as e:
+                # mcp 2.x shows the client only "Error executing tool X" for other
+                # exceptions; a ToolError keeps the message (GIMP's error, the timeout
+                # hint, ...) that the model needs.
+                raise ToolError(str(e)) from e
         mcp.tool(*tool_args, **tool_kwargs)(wrapper)
         return fn
     return decorate
@@ -432,7 +439,7 @@ def get_image_bitmap(ctx: Context, max_width: int | None = None, max_height: int
     """
     try:
 
-        print("Requesting current image bitmap from GIMP...")
+        logger.info("Requesting current image bitmap from GIMP...")
 
         conn = get_gimp_connection()
         
@@ -481,7 +488,7 @@ def get_image_metadata(ctx: Context) -> dict:
     - Raises exception if no images are open
     """
     try:
-        print("Requesting current image metadata from GIMP...")
+        logger.info("Requesting current image metadata from GIMP...")
         
         conn = get_gimp_connection()
         result = conn.send_command("get_image_metadata")
@@ -515,7 +522,7 @@ def get_gimp_info(ctx: Context) -> dict:
     - Raises exception if GIMP connection fails
     """
     try:
-        print("Requesting GIMP environment information...")
+        logger.info("Requesting GIMP environment information...")
 
         conn = get_gimp_connection()
         result = conn.send_command("get_gimp_info")
@@ -570,7 +577,7 @@ def get_state_snapshot(
     """
     try:
         if label:
-            print(f"[snapshot] {label}")
+            logger.info(f"[snapshot] {label}")
         # The plug-in would report this as max_width / max_height, which the
         # caller never passed
         if max_size is not None and max_size < 0:

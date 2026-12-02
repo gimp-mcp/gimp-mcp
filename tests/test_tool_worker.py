@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for running tools on the GIMP worker thread instead of the event loop (issue #83).
 
-- Every GIMP tool is registered with FastMCP as an async function, while the module
+- Every GIMP tool is registered with the MCP server as an async function, while the module
   keeps the plain sync function.
 - Calls sent at the same time run one at a time, in the order they were sent.
 - The event loop keeps running while a tool runs.
@@ -9,9 +9,11 @@
   call starts only after it ends.
 - Cancelling a queued call means it never runs, and the calls behind it keep their order,
   even if the worker reaches it before the event loop runs again.
-- Over the MCP protocol, a notifications/cancelled message gets the client its
-  answer at once.
-- A tool that raises reports the error, and the worker keeps serving calls.
+- Over the MCP protocol, cancelling a call gets the client its answer at once, both
+  with a notifications/cancelled message (legacy initialize handshake, as stdio
+  clients use) and with the 2026-07-28 protocol's in-process cancellation.
+- A tool that raises reports the error with its message, and the worker keeps serving
+  calls.
 
 No GIMP needed. Run with: uv run tests/test_tool_worker.py
 Exits 0 on pass, 1 on fail.
@@ -24,9 +26,7 @@ import threading
 import time
 
 import anyio
-import mcp.types as types
-from mcp.shared.exceptions import McpError
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp import Client
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, os.pardir))
@@ -46,7 +46,7 @@ def registered(name):
     return server.mcp._tool_manager.get_tool(name).fn
 
 
-# Registration: async for FastMCP, sync in the module.
+# Registration: async for the MCP server, sync in the module.
 tools = server.mcp._tool_manager.list_tools()
 check("all tools are registered as async",
       all(inspect.iscoroutinefunction(t.fn) for t in tools),
@@ -208,45 +208,57 @@ async def test_cancel_queued_before_loop_runs():
           "start B" not in events() and task_b.cancelled(), str(events()))
 
 
-async def test_protocol_cancel():
-    """notifications/cancelled over a real MCP session."""
+async def test_protocol_cancel(mode):
+    """Cancel a running call over a real MCP session; the client stops waiting at once."""
     log.clear()
-    async with create_connected_server_and_client_session(server.mcp) as client:
+    async with Client(server.mcp, mode=mode) as client:
         outcome = {}
 
         async def call():
-            try:
-                await client.call_tool("_test_slow", {"label": "p", "seconds": 0.5})
-                outcome["result"] = "returned"
-            except McpError as e:
-                outcome["result"] = e.error.message
-            outcome["at"] = time.monotonic()
+            await client.call_tool("_test_slow", {"label": "p", "seconds": 0.5})
+            outcome["result"] = "returned"
 
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(call)
-            await wait_for("start p")
-            request_id = client._request_id - 1
-            await client.send_notification(types.ClientNotification(types.CancelledNotification(
-                params=types.CancelledNotificationParams(requestId=request_id))))
-            sent = time.monotonic()
-        check("protocol: the client gets the cancellation at once",
-              outcome.get("result") == "Request cancelled" and outcome["at"] - sent < 0.3,
-              str(outcome))
+        with anyio.CancelScope() as scope:
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(call)
+                await wait_for("start p")
+                sent = time.monotonic()
+                scope.cancel()
+        waited = time.monotonic() - sent
+        check(f"protocol ({mode}): the client gets the cancellation at once",
+              "result" not in outcome and waited < 0.3, f"{outcome} waited {waited:.2f}s")
+        check(f"protocol ({mode}): the cancelled tool is still running",
+              "end p" not in events(), str(events()))
         r = await client.call_tool("_test_slow", {"label": "q", "seconds": 0.01})
-        check("protocol: the next call works and runs after the cancelled one",
-              not r.isError and at("start q") >= at("end p"), f"{r} {events()}")
+        check(f"protocol ({mode}): the next call works and runs after the cancelled one",
+              not r.is_error and at("start q") >= at("end p"), f"{r} {events()}")
+
+        # The server must get the cancellation too: a queued call cancelled by the
+        # client never runs.
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(client.call_tool, "_test_slow", {"label": "r", "seconds": 0.3})
+            await wait_for("start r")
+            with anyio.CancelScope() as scope:
+                async with anyio.create_task_group() as queued:
+                    queued.start_soon(client.call_tool, "_test_slow", {"label": "s", "seconds": 0.01})
+                    await anyio.sleep(0.05)
+                    scope.cancel()
+        await client.call_tool("_test_slow", {"label": "t", "seconds": 0.01})
+        check(f"protocol ({mode}): a queued call cancelled by the client never runs",
+              "start s" not in events() and "end t" in events(), str(events()))
 
 
-async def test_tool_error():
+async def test_tool_error(mode):
     """A tool that raises reports the error, and the worker keeps serving calls."""
     log.clear()
-    async with create_connected_server_and_client_session(server.mcp) as client:
+    async with Client(server.mcp, mode=mode) as client:
         r = await client.call_tool("_test_fail", {})
-        check("a tool error reaches the client",
-              r.isError and "boom" in r.content[0].text, str(r))
+        check(f"({mode}) a tool error reaches the client with its message",
+              r.is_error and r.content[0].text == "Error executing tool _test_fail: boom",
+              str(r))
         r = await client.call_tool("_test_slow", {"label": "after", "seconds": 0.01})
-        check("the worker keeps running after a tool error",
-              not r.isError and "end after" in events(), f"{r} {events()}")
+        check(f"({mode}) the worker keeps running after a tool error",
+              not r.is_error and "end after" in events(), f"{r} {events()}")
 
 
 async def main():
@@ -254,8 +266,9 @@ async def main():
     await test_cancel_running()
     await test_cancel_queued()
     await test_cancel_queued_before_loop_runs()
-    await test_protocol_cancel()
-    await test_tool_error()
+    for mode in ("legacy", "auto"):
+        await test_protocol_cancel(mode)
+        await test_tool_error(mode)
 
 
 anyio.run(main)

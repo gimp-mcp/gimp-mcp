@@ -14,6 +14,9 @@ import re
 import sys
 import tomllib
 
+import anyio
+from mcp import Client
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, os.pardir)
 sys.path.insert(0, ROOT)
@@ -41,6 +44,16 @@ check("SERVER_VERSION matches pyproject.toml", server.SERVER_VERSION == pyprojec
       f"{server.SERVER_VERSION} != {pyproject_version}")
 check("PLUGIN_VERSION matches SERVER_VERSION", plugin_version == server.SERVER_VERSION,
       f"{plugin_version} != {server.SERVER_VERSION}")
+
+
+async def _server_info():
+    async with Client(server.mcp) as client:
+        return client.server_info
+
+
+info = anyio.run(_server_info)
+check("MCP clients see SERVER_VERSION as the server's version",
+      info.version == server.SERVER_VERSION, str(info))
 
 # version_status() outcomes, with a fixed server version.
 server.SERVER_VERSION = "0.4.0"

@@ -13,6 +13,20 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+### Changed
+- The MCP server now runs on the MCP Python SDK 2.x (`mcp>=2.3.0,<3`; 1.x only gets
+  security fixes now) (#143). It speaks the 2026-07-28 protocol revision and still serves
+  clients that use older ones. Tool errors keep their message, as before.
+- A cancelled call no longer gets a "Request cancelled" error reply; as the MCP spec
+  says, the server sends no response to a cancelled request. Cancelling still works as
+  before: a queued call never runs, and a call GIMP has started still finishes.
+
+### Fixed
+- The server reports its version to MCP clients (it sent an empty one).
+- `get_image_bitmap`, `get_image_metadata`, `get_gimp_info` and `get_state_snapshot`
+  no longer print to stdout, which MCP uses for its messages over stdio; they log to
+  stderr instead.
+
 ## [0.7.0] - 2026-12-02
 
 ### Added
