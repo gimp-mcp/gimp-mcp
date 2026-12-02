@@ -13,6 +13,8 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
 ### Added
 - Live (non-destructive) filters, which stay adjustable after they're added, unlike the
   `apply_*` tools' baked-in effects (#109). `add_filter` puts a GEGL filter (any
@@ -485,7 +487,8 @@ First release on PyPI as `gimp-mcp-plugin` (#96).
 - `get_pixel_color` returns sRGB instead of linear values (#55).
 - The plugin no longer crashes after a client-side timeout (#82).
 
-[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.4.0...v0.5.0
