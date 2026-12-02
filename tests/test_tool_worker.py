@@ -234,15 +234,22 @@ async def test_protocol_cancel(mode):
               not r.is_error and at("start q") >= at("end p"), f"{r} {events()}")
 
         # The server must get the cancellation too: a queued call cancelled by the
-        # client never runs.
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(client.call_tool, "_test_slow", {"label": "r", "seconds": 0.3})
-            await wait_for("start r")
-            with anyio.CancelScope() as scope:
-                async with anyio.create_task_group() as queued:
-                    queued.start_soon(client.call_tool, "_test_slow", {"label": "s", "seconds": 0.01})
-                    await anyio.sleep(0.05)
-                    scope.cancel()
+        # client never runs. r holds the worker until s is in the server's queue.
+        release.clear()
+        try:
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(client.call_tool, "_test_gate", {"label": "r"})
+                await wait_for("start r")
+                with anyio.CancelScope() as scope:
+                    async with anyio.create_task_group() as queued:
+                        queued.start_soon(client.call_tool, "_test_slow", {"label": "s", "seconds": 0.01})
+                        with anyio.fail_after(5):
+                            while server._gimp_calls.qsize() == 0:
+                                await anyio.sleep(0.005)
+                        scope.cancel()
+                release.set()
+        finally:
+            release.set()
         await client.call_tool("_test_slow", {"label": "t", "seconds": 0.01})
         check(f"protocol ({mode}): a queued call cancelled by the client never runs",
               "start s" not in events() and "end t" in events(), str(events()))
