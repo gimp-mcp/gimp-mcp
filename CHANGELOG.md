@@ -13,6 +13,8 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
 ### Changed
 - The MCP server now runs on the MCP Python SDK 2.x (`mcp>=2.3.0,<3`; 1.x only gets
   security fixes now) (#143). It speaks the 2026-07-28 protocol revision and still serves
@@ -501,7 +503,8 @@ First release on PyPI as `gimp-mcp-plugin` (#96).
 - `get_pixel_color` returns sRGB instead of linear values (#55).
 - The plugin no longer crashes after a client-side timeout (#82).
 
-[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.5.0...v0.6.0

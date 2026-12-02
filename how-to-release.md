@@ -24,7 +24,7 @@ On a branch off an up-to-date `main` (for example `release-X.Y.Z`):
    - `gimp_mcp_server.py` → `SERVER_VERSION`
    - `gimp-mcp-plugin.py` → `PLUGIN_VERSION`
 2. Run `uv lock --upgrade`. It records the new version in `uv.lock` and moves every locked
-   dependency to its newest release allowed by `pyproject.toml` (so `mcp` stays below 2). The
+   dependency to its newest release allowed by `pyproject.toml` (so `mcp` stays below 3). The
    lock only affects `uv run` in a checkout: the published wheel doesn't include it, so users
    aren't affected, and no CI workflow reads it. Upgrading here keeps the dev environment
    current without separate Dependabot PRs.
