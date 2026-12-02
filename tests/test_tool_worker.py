@@ -234,7 +234,18 @@ async def test_protocol_cancel(mode):
               not r.is_error and at("start q") >= at("end p"), f"{r} {events()}")
 
         # The server must get the cancellation too: a queued call cancelled by the
-        # client never runs. r holds the worker until s is in the server's queue.
+        # client never runs. r holds the worker until s is in the server's queue and
+        # the server has cancelled it (in legacy mode, the client stops waiting before
+        # the server handles notifications/cancelled).
+        server_cancelled = threading.Event()
+        original_cancel = server._GimpCallWaiter.cancel
+
+        def cancel_and_signal(self, msg=None):
+            result = original_cancel(self, msg)
+            server_cancelled.set()
+            return result
+
+        server._GimpCallWaiter.cancel = cancel_and_signal
         release.clear()
         try:
             async with anyio.create_task_group() as tg:
@@ -247,9 +258,13 @@ async def test_protocol_cancel(mode):
                             while server._gimp_calls.qsize() == 0:
                                 await anyio.sleep(0.005)
                         scope.cancel()
+                with anyio.fail_after(5):
+                    while not server_cancelled.is_set():
+                        await anyio.sleep(0.005)
                 release.set()
         finally:
             release.set()
+            server._GimpCallWaiter.cancel = original_cancel
         await client.call_tool("_test_slow", {"label": "t", "seconds": 0.01})
         check(f"protocol ({mode}): a queued call cancelled by the client never runs",
               "start s" not in events() and "end t" in events(), str(events()))
