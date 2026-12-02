@@ -23,7 +23,11 @@ On a branch off an up-to-date `main` (for example `release-X.Y.Z`):
    - `pyproject.toml` → `version`
    - `gimp_mcp_server.py` → `SERVER_VERSION`
    - `gimp-mcp-plugin.py` → `PLUGIN_VERSION`
-2. Run `uv lock` so `uv.lock` records the new version.
+2. Run `uv lock --upgrade`. It records the new version in `uv.lock` and moves every locked
+   dependency to its newest release allowed by `pyproject.toml` (so `mcp` stays below 2). The
+   lock only affects `uv run` in a checkout: the published wheel doesn't include it, so users
+   aren't affected, and no CI workflow reads it. Upgrading here keeps the dev environment
+   current without separate Dependabot PRs.
 3. Update `CHANGELOG.md`:
    - Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`.
    - Add a new, empty `## [Unreleased]` section above it.
@@ -32,11 +36,13 @@ On a branch off an up-to-date `main` (for example `release-X.Y.Z`):
      [Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/vX.Y.Z...HEAD
      [X.Y.Z]: https://github.com/gimp-mcp/gimp-mcp/compare/vPREV...vX.Y.Z
      ```
-4. Check that the versions match:
+4. Run the offline tests. They include `tests/test_version_handshake.py`, which checks that the
+   versions match, and they catch a dependency upgrade from step 2 that breaks something:
    ```bash
-   uv run python tests/test_version_handshake.py
+   for f in tests/test_*.py; do case "$f" in *_live.py|*test_add_text_metadata.py|*test_pixel_color_srgb.py) continue;; esac; uv run python "$f" >/dev/null 2>&1 || echo "FAIL $f"; done
    ```
-   The tests in `tests/` are plain scripts, so run each one directly. `pytest tests` fails.
+   No output means every test passed. The tests in `tests/` are plain scripts, so `pytest tests`
+   fails. The skipped ones need a running GIMP (see CLAUDE.md).
 5. Open the PR titled `Release X.Y.Z`. [#111](https://github.com/gimp-mcp/gimp-mcp/pull/111)
    is a good example.
 6. Merge it after the `ruff` check and CodeRabbit finish. `main` requires the branch to be up to
@@ -132,6 +138,6 @@ release, bump to the next patch version and release again.
   it here too, or publishing fails.
 - **GitHub environment** `pypi` (Settings → Environments): the required reviewer approves each
   release.
-- **`astral-sh/setup-uv`** is pinned to an exact release (`@v10.3.3`). It hasn't published major
+- **`astral-sh/setup-uv`** is pinned to an exact release (`@v10.4.0`). It hasn't published major
   tags since v8, so any bump needs an exact version.
 - The PyPI names `gimp-mcp`, `gimp-mcp-server` and `gmcp` belong to unrelated projects.
