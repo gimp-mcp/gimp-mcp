@@ -111,6 +111,17 @@ class HiddenLayer(FakeLayer):
         return False
 
 
+class LockedLayer(FakeLayer):
+    """A visible layer with "Lock pixels" on."""
+
+    def get_lock_content(self):
+        return True
+
+    def set_lock_content(self, locked):
+        CALLS.append(("layer", "set_lock_content", locked))
+        return True
+
+
 class MergedLayer(FakeLayer):
     """The new layer merge_visible_layers() makes from the visible layers."""
 
@@ -280,14 +291,15 @@ class ImageWithHiddenLayer(FakeImage):
     an existing layer (merge_returns "visible" or "hidden") and changes nothing.
     """
 
-    def __init__(self, precision=150, merge_returns="new"):
+    def __init__(self, precision=150, merge_returns="new", locked=False):
         self.precision = precision
         self.merge_returns = merge_returns
+        self.locked = locked
         self.merged = False
 
     def duplicate(self):
         CALLS.append(("image", "duplicate"))
-        dup = ImageWithHiddenLayer(self.precision, self.merge_returns)
+        dup = ImageWithHiddenLayer(self.precision, self.merge_returns, self.locked)
         TEMP_IMAGES.append(dup)
         return dup
 
@@ -304,7 +316,9 @@ class ImageWithHiddenLayer(FakeImage):
         return MergedLayer()
 
     def get_layers(self):
-        return [MergedLayer() if self.merged else FakeLayer(), HiddenLayer()]
+        if self.merged:
+            return [MergedLayer(), HiddenLayer()]
+        return [LockedLayer() if self.locked else FakeLayer(), HiddenLayer()]
 
 
 class LayerlessImage(FakeImage):
@@ -1122,6 +1136,23 @@ def main():
                               and [type(layer) for layer in removed] == [HiddenLayer]
                               and histograms == [(alpha, 0.0, top)]
                               else f"calls {CALLS}"))
+    MERGED_ALPHA.update(has_alpha=True, translucent=0.0)
+
+    # add_alpha() refuses a layer with locked pixels, and the copy keeps the
+    # lock, so the copy's layer is unlocked first.
+    MERGED_ALPHA.update(has_alpha=False, translucent=5.0)
+    scenario(all_exports)
+    try:
+        export("png", flatten=True, image=ImageWithHiddenLayer(locked=True))
+        problem = None
+    except Exception as e:
+        problem = f"raised {e}"
+    unlocks = [c for c in CALLS if c[:2] == ("layer", "set_lock_content")]
+    check("_export_to_path('png', flatten) unlocks a locked layer of its copy before adding alpha",
+          problem or (None if pre_export_calls()[:3] == [("layer", "set_lock_content"), ("layer", "add_alpha"),
+                                                          ("image", "merge")]
+                      and unlocks == [("layer", "set_lock_content", False)]
+                      and ("run", "file-png-export") in CALLS else f"calls {CALLS}"))
     MERGED_ALPHA.update(has_alpha=True, translucent=0.0)
 
     class MergeFailsImage(FakeImage):

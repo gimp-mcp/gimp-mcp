@@ -2614,6 +2614,10 @@ class MCPPlugin(Gimp.PlugIn):
         # merges onto the background color, filling the canvas between layers.
         for layer in image.get_layers():
             if layer.get_visible() and not layer.has_alpha():
+                # The copy keeps "Lock pixels", which add_alpha() refuses;
+                # the image's own layer stays locked.
+                if layer.get_lock_content():
+                    self._check_ok(layer.set_lock_content(False), "Unlocking the export copy's pixels")
                 self._check_ok(layer.add_alpha(), "Adding alpha to the export copy")
         layers_before = {layer.get_id() for layer in image.get_layers()}
         merged = image.merge_visible_layers(Gimp.MergeType.CLIP_TO_IMAGE)
