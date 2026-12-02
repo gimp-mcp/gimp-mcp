@@ -96,8 +96,8 @@ class FakeLayer:
         return (True, 0.0, 0.0, 0.0, 100.0, MERGED_ALPHA["translucent"], 0.0)
 
 
-# What the layer an export copy is merged into reports: whether it has alpha,
-# and how many pixels are below full opacity (#16).
+# Whether the visible layer of an export copy has alpha, and how many pixels
+# of the layer it is merged into are below full opacity (#16).
 MERGED_ALPHA = {"has_alpha": True, "translucent": 0.0}
 
 
@@ -109,6 +109,13 @@ class HiddenLayer(FakeLayer):
 
     def get_visible(self):
         return False
+
+
+class MergedLayer(FakeLayer):
+    """The new layer merge_visible_layers() makes from the visible layers."""
+
+    def get_id(self):
+        return 9
 
 
 class FakeValueArray:
@@ -266,22 +273,38 @@ class UnnamedImage(FakeImage):
 
 
 class ImageWithHiddenLayer(FakeImage):
-    """An image whose copies also hold a hidden layer."""
+    """An image with a visible and a hidden layer.
 
-    def __init__(self, precision=150):
+    merge_visible_layers() replaces the visible layer with a new MergedLayer,
+    or, as GIMP does when the visible layers are all off the canvas, returns
+    an existing layer (merge_returns "visible" or "hidden") and changes nothing.
+    """
+
+    def __init__(self, precision=150, merge_returns="new"):
         self.precision = precision
+        self.merge_returns = merge_returns
+        self.merged = False
 
     def duplicate(self):
         CALLS.append(("image", "duplicate"))
-        dup = ImageWithHiddenLayer(self.precision)
+        dup = ImageWithHiddenLayer(self.precision, self.merge_returns)
         TEMP_IMAGES.append(dup)
         return dup
 
     def get_precision(self):
         return self.precision
 
+    def merge_visible_layers(self, merge_type):
+        CALLS.append(("image", "merge"))
+        if self.merge_returns == "visible":
+            return FakeLayer()
+        if self.merge_returns == "hidden":
+            return HiddenLayer()
+        self.merged = True
+        return MergedLayer()
+
     def get_layers(self):
-        return [FakeLayer(), HiddenLayer()]
+        return [MergedLayer() if self.merged else FakeLayer(), HiddenLayer()]
 
 
 class LayerlessImage(FakeImage):
@@ -1064,13 +1087,14 @@ def main():
 
     # Flattening for a format with alpha merges the visible layers instead, so
     # transparent pixels stay transparent (#16), and flattens only an opaque
-    # result. JPEG and BMP can't store alpha and are flattened as before.
+    # result. JPEG and BMP are flattened as before.
     def pre_export_calls():
         return [c[:2] for c in CALLS if c[0] in ("image", "layer", "select") and c[1] != "duplicate"]
 
-    # A merged layer without alpha (an indexed image's) gets alpha before it is
-    # enlarged to the canvas, so the canvas it didn't cover stays transparent.
-    # The histogram range ends below its top bin: 256 bins at 8-bit, 1024 above.
+    # A visible layer without alpha (an indexed image's) gets alpha before the
+    # merge, or GIMP merges onto the background color. The hidden layer is left
+    # alone until the merge, then removed. The histogram range ends below its
+    # top bin: 256 bins at 8-bit, 1024 above.
     alpha = mod.Gimp.HistogramChannel.ALPHA
     for fmt in ("png", "webp", "tiff", "tif"):
         for has_alpha, translucent, flattened, precision, top in (
@@ -1084,16 +1108,14 @@ def main():
                 problem = None
             except Exception as e:
                 problem = f"raised {e}"
-            expected = [("image", "merge"), ("image", "remove_layer")]
-            if not has_alpha:
-                expected.append(("layer", "add_alpha"))
-            expected += [("layer", "resize_to_image_size"), ("select", "none"), ("layer", "histogram")]
+            expected = [("layer", "add_alpha")] if not has_alpha else []
+            expected += [("image", "merge"), ("image", "remove_layer"), ("layer", "resize_to_image_size"), ("select", "none"), ("layer", "histogram")]
             if flattened:
                 expected.append(("image", "flatten"))
             expected.append(("image", "delete"))
             removed = [c[2] for c in CALLS if c[:2] == ("image", "remove_layer")]
             histograms = [c[2:] for c in CALLS if c[:2] == ("layer", "histogram")]
-            check(f"_export_to_path({fmt!r}, flatten) at precision {precision}, merged layer with "
+            check(f"_export_to_path({fmt!r}, flatten) at precision {precision}, visible layer with "
                   f"alpha={has_alpha}, {translucent:g} translucent pixels "
                   f"{'flattens' if flattened else 'keeps alpha'}",
                   problem or (None if pre_export_calls() == expected
@@ -1120,6 +1142,21 @@ def main():
     check("_export_to_path('png', flatten) flattens its copy when merging it fails",
           problem or (None if pre_export_calls() == [("image", "merge"), ("image", "flatten"), ("image", "delete")]
                       and ("run", "file-png-export") in CALLS else f"calls {CALLS}"))
+
+    # With the visible layers all off the canvas, GIMP's merge returns the
+    # selected layer, maybe a hidden one; exporting it would show that layer.
+    for returned in ("visible", "hidden"):
+        scenario(all_exports)
+        try:
+            export("png", flatten=True, image=ImageWithHiddenLayer(merge_returns=returned))
+            problem = None
+        except Exception as e:
+            problem = f"raised {e}"
+        check(f"_export_to_path('png', flatten) flattens its copy when merging returns an existing "
+              f"{returned} layer",
+              problem or (None if pre_export_calls() == [("image", "merge"), ("image", "flatten"),
+                                                          ("image", "delete")]
+                          and ("run", "file-png-export") in CALLS else f"calls {CALLS}"))
 
     for fmt in ("jpeg", "jpg", "bmp"):
         scenario(all_exports)
