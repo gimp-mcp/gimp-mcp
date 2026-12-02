@@ -87,6 +87,10 @@ class FakeLayer:
     def has_alpha(self):
         return MERGED_ALPHA["has_alpha"]
 
+    def add_alpha(self):
+        CALLS.append(("layer", "add_alpha"))
+        return True
+
     def histogram(self, channel, start, end):
         CALLS.append(("layer", "histogram", channel, start, end))
         return (True, 0.0, 0.0, 0.0, 100.0, MERGED_ALPHA["translucent"], 0.0)
@@ -264,11 +268,17 @@ class UnnamedImage(FakeImage):
 class ImageWithHiddenLayer(FakeImage):
     """An image whose copies also hold a hidden layer."""
 
+    def __init__(self, precision=150):
+        self.precision = precision
+
     def duplicate(self):
         CALLS.append(("image", "duplicate"))
-        dup = ImageWithHiddenLayer()
+        dup = ImageWithHiddenLayer(self.precision)
         TEMP_IMAGES.append(dup)
         return dup
+
+    def get_precision(self):
+        return self.precision
 
     def get_layers(self):
         return [FakeLayer(), HiddenLayer()]
@@ -1058,29 +1068,37 @@ def main():
     def pre_export_calls():
         return [c[:2] for c in CALLS if c[0] in ("image", "layer", "select") and c[1] != "duplicate"]
 
+    # A merged layer without alpha (an indexed image's) gets alpha before it is
+    # enlarged to the canvas, so the canvas it didn't cover stays transparent.
+    # The histogram range ends below its top bin: 256 bins at 8-bit, 1024 above.
     alpha = mod.Gimp.HistogramChannel.ALPHA
     for fmt in ("png", "webp", "tiff", "tif"):
-        for has_alpha, translucent, flattened in ((True, 5.0, False), (True, 0.0, True), (False, 0.0, True)):
+        for has_alpha, translucent, flattened, precision, top in (
+                (True, 5.0, False, 150, 254 / 255), (True, 0.0, True, 150, 254 / 255),
+                (False, 5.0, False, 150, 254 / 255), (False, 0.0, True, 150, 254 / 255),
+                (True, 5.0, False, 200, 1022 / 1023), (True, 0.0, True, 650, 1022 / 1023)):
             MERGED_ALPHA.update(has_alpha=has_alpha, translucent=translucent)
             scenario(all_exports)
             try:
-                export(fmt, flatten=True, image=ImageWithHiddenLayer())
+                export(fmt, flatten=True, image=ImageWithHiddenLayer(precision))
                 problem = None
             except Exception as e:
                 problem = f"raised {e}"
-            expected = [("image", "merge"), ("image", "remove_layer"), ("layer", "resize_to_image_size")]
-            if has_alpha:
-                expected += [("select", "none"), ("layer", "histogram")]
+            expected = [("image", "merge"), ("image", "remove_layer")]
+            if not has_alpha:
+                expected.append(("layer", "add_alpha"))
+            expected += [("layer", "resize_to_image_size"), ("select", "none"), ("layer", "histogram")]
             if flattened:
                 expected.append(("image", "flatten"))
             expected.append(("image", "delete"))
             removed = [c[2] for c in CALLS if c[:2] == ("image", "remove_layer")]
             histograms = [c[2:] for c in CALLS if c[:2] == ("layer", "histogram")]
-            check(f"_export_to_path({fmt!r}, flatten) on a merged layer with alpha={has_alpha}, "
-                  f"{translucent:g} translucent pixels {'flattens' if flattened else 'keeps alpha'}",
+            check(f"_export_to_path({fmt!r}, flatten) at precision {precision}, merged layer with "
+                  f"alpha={has_alpha}, {translucent:g} translucent pixels "
+                  f"{'flattens' if flattened else 'keeps alpha'}",
                   problem or (None if pre_export_calls() == expected
                               and [type(layer) for layer in removed] == [HiddenLayer]
-                              and histograms == ([(alpha, 0.0, 254 / 255)] if has_alpha else [])
+                              and histograms == [(alpha, 0.0, top)]
                               else f"calls {CALLS}"))
     MERGED_ALPHA.update(has_alpha=True, translucent=0.0)
 

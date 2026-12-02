@@ -2621,16 +2621,22 @@ class MCPPlugin(Gimp.PlugIn):
         for layer in image.get_layers():
             if layer.get_id() != merged.get_id():
                 self._check_ok(image.remove_layer(layer), "Removing a hidden layer from the export copy")
+        # The merged layer of an indexed image can lack alpha; without it, the
+        # resize below would make the canvas it doesn't cover opaque.
+        if not merged.has_alpha():
+            self._check_ok(merged.add_alpha(), "Adding alpha to the export copy")
         # A lone visible layer or group keeps its own size and position.
         self._check_ok(merged.resize_to_image_size(), "Resizing the export copy to the canvas")
-        if merged.has_alpha():
-            Gimp.Selection.none(image)  # the histogram counts only selected pixels
-            found, _mean, _std_dev, _median, _pixels, translucent, _percentile = merged.histogram(
-                Gimp.HistogramChannel.ALPHA, 0.0, 254 / 255)
-            self._check_ok(found, "Checking the export copy for transparency")
-            if translucent:
-                return
-        self._check_item(image.flatten(), "Flattening the export copy")
+        # Count the pixels below full opacity. The histogram has 256 bins for
+        # 8-bit images and 1024 for higher precisions; the range ends below the
+        # top bin, so alpha above about 0.9995 counts as opaque there.
+        bins = 256 if int(image.get_precision()) // 100 == 1 else 1024
+        Gimp.Selection.none(image)  # the histogram counts only selected pixels
+        found, _mean, _std_dev, _median, _pixels, translucent, _percentile = merged.histogram(
+            Gimp.HistogramChannel.ALPHA, 0.0, (bins - 2) / (bins - 1))
+        self._check_ok(found, "Checking the export copy for transparency")
+        if not translucent:
+            self._check_item(image.flatten(), "Flattening the export copy")
 
     def _check_export_args(self, fmt, quality):
         """Validate an export format and quality; return (format, procedure name).
