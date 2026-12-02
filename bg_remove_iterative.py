@@ -441,7 +441,7 @@ final_out = f'{OUT}/result_clean_final.png'
 r = cmd('export_image', {
     'image_index': 0,
     'file_path':   final_out,
-    'file_type':   'png',
+    'format':      'png',
 })
 print(f"\nExport: {r.get('status')} -> {final_out}")
 if r.get('status') != 'success':

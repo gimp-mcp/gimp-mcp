@@ -838,7 +838,7 @@ cutout_path = f'{out_dir}/_character_cutout.png'
 require_success('export cutout', cmd('export_image', {
     'image_index': 0,
     'file_path':   cutout_path,
-    'file_type':   'png',
+    'format':      'png',
 }))
 
 
@@ -981,7 +981,7 @@ final_path = f'{out_dir}/final_composite.png'
 require_success('export final', cmd('export_image', {
     'image_index': bg_index,
     'file_path':   final_path,
-    'file_type':   'png',
+    'format':      'png',
 }))
 
 print("\n" + "=" * 72)

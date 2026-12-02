@@ -310,7 +310,7 @@ final_out = f'{OUT}/result_smile_nobg.png'
 r = cmd('export_image', {
     'image_index': 0,
     'file_path':   final_out,
-    'file_type':   'png',
+    'format':      'png',
 })
 print(f"  Export: {r.get('status')} -> {final_out}")
 if r.get('status') != 'success':

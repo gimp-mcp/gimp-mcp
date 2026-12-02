@@ -916,7 +916,10 @@ def export_image(
     - format: Output format — "png" (default), "jpeg"/"jpg", "webp", "tiff"/"tif", "bmp";
       other formats are rejected
     - quality: JPEG/WEBP quality 0-100 (default 90; ignored for PNG/TIFF/BMP)
-    - flatten: Flatten all layers before export (default True)
+    - flatten: Combine the visible layers into one, at canvas size, before export (default
+      True). PNG, WEBP and TIFF keep transparent pixels; JPEG and BMP can't store them, so
+      they get the background color. With False, the format's exporter gets the layers
+      (TIFF writes each one as a page)
     - image_index: Index of the image to export (default 0)
 
     Returns:

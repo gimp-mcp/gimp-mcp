@@ -81,7 +81,30 @@ class FakeLayer:
         CALLS.append(("layer", "delete"))
 
     def resize_to_image_size(self):
+        CALLS.append(("layer", "resize_to_image_size"))
         return True
+
+    def has_alpha(self):
+        return MERGED_ALPHA["has_alpha"]
+
+    def histogram(self, channel, start, end):
+        CALLS.append(("layer", "histogram", channel, start, end))
+        return (True, 0.0, 0.0, 0.0, 100.0, MERGED_ALPHA["translucent"], 0.0)
+
+
+# What the layer an export copy is merged into reports: whether it has alpha,
+# and how many pixels are below full opacity (#16).
+MERGED_ALPHA = {"has_alpha": True, "translucent": 0.0}
+
+
+class HiddenLayer(FakeLayer):
+    """A second layer, which merge_visible_layers() leaves in the image."""
+
+    def get_id(self):
+        return 8
+
+    def get_visible(self):
+        return False
 
 
 class FakeValueArray:
@@ -236,6 +259,19 @@ class FakeImage:
 class UnnamedImage(FakeImage):
     def get_file(self) -> None:
         return None
+
+
+class ImageWithHiddenLayer(FakeImage):
+    """An image whose copies also hold a hidden layer."""
+
+    def duplicate(self):
+        CALLS.append(("image", "duplicate"))
+        dup = ImageWithHiddenLayer()
+        TEMP_IMAGES.append(dup)
+        return dup
+
+    def get_layers(self):
+        return [FakeLayer(), HiddenLayer()]
 
 
 class LayerlessImage(FakeImage):
@@ -702,12 +738,15 @@ def main():
     check("merge_visible_layers reports an error when merge returns None",
           None if r["status"] == "error" and "contents are locked" in r["error"] else f"got {r}")
 
-    scenario({})
-    problem = raises(lambda: plugin._export_to_path(FakeImage(), os.path.join(tempfile.mkdtemp(), "x.png"),
-                                                   "png", 95, True),
-                     "Flattening", "contents are locked")
-    check("_export_to_path raises and deletes its copy when flattening it fails",
-          problem or (None if CALLS[-1] == ("image", "delete") else f"calls {CALLS}"))
+    # PNG merges its export copy, JPEG flattens it (#16): both fail the same way.
+    for fmt, call in (("png", "merge"), ("jpeg", "flatten")):
+        scenario({})
+        problem = raises(lambda: plugin._export_to_path(FakeImage(), os.path.join(tempfile.mkdtemp(), f"x.{fmt}"),
+                                                       fmt, 95, True),
+                         "Flattening", "contents are locked")
+        check(f"_export_to_path({fmt!r}) raises and deletes its copy when {call} fails",
+              problem or (None if ("image", call) in CALLS and CALLS[-1] == ("image", "delete")
+                          else f"calls {CALLS}"))
     ITEM_RESULT["value"] = "merged-layer"
 
     scenario({})
@@ -1012,6 +1051,68 @@ def main():
     problem = raises(lambda: export("png", flatten=True, image=LayerlessImage()), "no layers")
     check("_export_to_path refuses an image without layers before copying it",
           problem or (None if not CALLS else f"calls {CALLS}"))
+
+    # Flattening for a format with alpha merges the visible layers instead, so
+    # transparent pixels stay transparent (#16), and flattens only an opaque
+    # result. JPEG and BMP can't store alpha and are flattened as before.
+    def pre_export_calls():
+        return [c[:2] for c in CALLS if c[0] in ("image", "layer", "select") and c[1] != "duplicate"]
+
+    alpha = mod.Gimp.HistogramChannel.ALPHA
+    for fmt in ("png", "webp", "tiff", "tif"):
+        for has_alpha, translucent, flattened in ((True, 5.0, False), (True, 0.0, True), (False, 0.0, True)):
+            MERGED_ALPHA.update(has_alpha=has_alpha, translucent=translucent)
+            scenario(all_exports)
+            try:
+                export(fmt, flatten=True, image=ImageWithHiddenLayer())
+                problem = None
+            except Exception as e:
+                problem = f"raised {e}"
+            expected = [("image", "merge"), ("image", "remove_layer"), ("layer", "resize_to_image_size")]
+            if has_alpha:
+                expected += [("select", "none"), ("layer", "histogram")]
+            if flattened:
+                expected.append(("image", "flatten"))
+            expected.append(("image", "delete"))
+            removed = [c[2] for c in CALLS if c[:2] == ("image", "remove_layer")]
+            histograms = [c[2:] for c in CALLS if c[:2] == ("layer", "histogram")]
+            check(f"_export_to_path({fmt!r}, flatten) on a merged layer with alpha={has_alpha}, "
+                  f"{translucent:g} translucent pixels {'flattens' if flattened else 'keeps alpha'}",
+                  problem or (None if pre_export_calls() == expected
+                              and [type(layer) for layer in removed] == [HiddenLayer]
+                              and histograms == ([(alpha, 0.0, 254 / 255)] if has_alpha else [])
+                              else f"calls {CALLS}"))
+    MERGED_ALPHA.update(has_alpha=True, translucent=0.0)
+
+    class MergeFailsImage(FakeImage):
+        def duplicate(self):
+            CALLS.append(("image", "duplicate"))
+            return MergeFailsImage()
+
+        def merge_visible_layers(self, merge_type):
+            CALLS.append(("image", "merge"))
+            return None
+
+    scenario(all_exports)
+    try:
+        export("png", flatten=True, image=MergeFailsImage())
+        problem = None
+    except Exception as e:
+        problem = f"raised {e}"
+    check("_export_to_path('png', flatten) flattens its copy when merging it fails",
+          problem or (None if pre_export_calls() == [("image", "merge"), ("image", "flatten"), ("image", "delete")]
+                      and ("run", "file-png-export") in CALLS else f"calls {CALLS}"))
+
+    for fmt in ("jpeg", "jpg", "bmp"):
+        scenario(all_exports)
+        export(fmt, flatten=True, image=ImageWithHiddenLayer())
+        check(f"_export_to_path({fmt!r}, flatten) flattens its copy without merging",
+              None if pre_export_calls() == [("image", "flatten"), ("image", "delete")] else f"calls {CALLS}")
+
+    scenario(all_exports)
+    export("png", flatten=False, image=ImageWithHiddenLayer())
+    check("_export_to_path without flatten exports the image itself, unmerged",
+          None if pre_export_calls() == [] and ("image", "duplicate") not in CALLS else f"calls {CALLS}")
 
     # Tools exporting several files must reject a bad format before any work,
     # not report success with a per-image error list.

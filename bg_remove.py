@@ -143,7 +143,7 @@ if 'BG_REMOVAL_SUCCESS' not in output:
     print(f"ERROR: Background removal failed: {output[:200]}", file=sys.stderr)
     sys.exit(1)
 
-r = cmd('export_image', {'image_index': 0, 'file_path': args.output, 'file_type': 'png'})
+r = cmd('export_image', {'image_index': 0, 'file_path': args.output, 'format': 'png'})
 print(f"Export: {r.get('status')} -> {args.output}")
 if r.get('status') != 'success':
     print(f"ERROR: Export failed: {r.get('error', '')}", file=sys.stderr)

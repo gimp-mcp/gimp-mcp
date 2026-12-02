@@ -13,6 +13,14 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+### Fixed
+- PNG, WebP and TIFF exports keep transparency (#16). `export_image` (by default),
+  `batch_export`, `export_icon_sizes`, `export_social_media_kit` and the PNG of
+  `export_web_optimized` flattened the image first, which filled transparent pixels with
+  the background color, so a cutout came out opaque. They now merge the visible layers
+  instead. Images without transparent pixels export as before, without an alpha channel,
+  and JPEG and BMP still get the background color.
+
 ## [0.8.0] - 2026-12-02
 
 ### Changed
