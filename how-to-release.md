@@ -21,8 +21,8 @@ Each entry under `## [Unreleased]` in `CHANGELOG.md` is a candidate for the rele
 
 On a branch off an up-to-date `main` (for example `release-X.Y.Z`):
 
-1. Bump the version in **three places**. They must match exactly: when the plugin and server
-   versions differ, every tool result carries a `version_warning`, and
+1. Bump the version in **three places**. They must match exactly: on a mismatch, tool results
+   carry a `version_warning` (except after a GIMP-only restart, see "5. Verify"), and
    `tests/test_version_handshake.py` checks the three match:
    - `pyproject.toml` → `version`
    - `gimp_mcp_server.py` → `SERVER_VERSION`

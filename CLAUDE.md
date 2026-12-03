@@ -37,8 +37,10 @@ port) in **Tools > MCP > MCP Server Settings...**. Settings are stored in `gimp-
 GIMP config dir; a non-default port must also be set as `GIMP_MCP_PORT` for the MCP server.
 The MCP server waits up to 300 s for GIMP per command; `GIMP_MCP_TIMEOUT` (seconds) changes that.
 
-The plugin and server versions must match exactly. On a mismatch every tool result carries a
+The plugin and server versions must match exactly. On a mismatch tool results carry a
 `version_warning` with the fix command (issue #112), as do `check_server` and `get_gimp_info`.
+The server checks a match only once per process, so after a plugin update only those two
+notice it until the MCP client restarts too.
 A release bumps `pyproject.toml` `version`, `SERVER_VERSION` in `gimp_mcp_server.py` and
 `PLUGIN_VERSION` in `gimp-mcp-plugin.py` together
 (`tests/test_version_handshake.py` checks this). It also renames `## [Unreleased]` in
