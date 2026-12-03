@@ -13,6 +13,8 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-03
+
 ### Fixed
 - PNG, WebP and TIFF exports keep transparency (#16). `export_image` (by default),
   `batch_export`, `export_icon_sizes`, `export_social_media_kit` and the PNG of
@@ -511,7 +513,8 @@ First release on PyPI as `gimp-mcp-plugin` (#96).
 - `get_pixel_color` returns sRGB instead of linear values (#55).
 - The plugin no longer crashes after a client-side timeout (#82).
 
-[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.0...v0.6.1
