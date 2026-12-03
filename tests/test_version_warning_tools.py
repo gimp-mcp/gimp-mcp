@@ -9,14 +9,18 @@
   plugin is updated.
 - No warning when GIMP can't be reached or get_gimp_info fails; the next call checks again.
 - check_server and get_gimp_info record what they find, and don't get the warning twice.
+- A call cancelled while the worker checks the version never runs its tool; one cancelled
+  after its tool started still finishes, as before.
 
 Calls go through the MCP protocol, with a fake GIMP connection. No GIMP needed.
 Run with: uv run tests/test_version_warning_tools.py
 Exits 0 on pass, 1 on fail.
 """
+import asyncio
 import json
 import os
 import sys
+import threading
 
 import anyio
 from mcp import Client
@@ -39,6 +43,9 @@ server.SERVER_VERSION = "0.4.0"
 
 # The fake GIMP: its plugin version, whether it is reachable, and the commands it got.
 gimp = {"plugin_version": "0.4.0", "reachable": True, "info_error": False, "commands": []}
+# While hold_info is set, get_gimp_info waits for info_release (a slow version check).
+info_started = threading.Event()
+info_release = threading.Event()
 
 
 class FakeConnection:
@@ -53,6 +60,9 @@ class FakeConnection:
         self.connect()
         gimp["commands"].append(command_type)
         if command_type == "get_gimp_info":
+            if gimp.get("hold_info"):
+                info_started.set()
+                info_release.wait(5)
             if gimp["info_error"]:
                 return {"status": "error", "error": "boom"}
             return {"status": "success", "results": {"mcp_plugin_version": gimp["plugin_version"]}}
@@ -95,6 +105,19 @@ def data(result):
         return json.loads(result.content[0].text)
     except (IndexError, AttributeError, ValueError):
         return {}
+
+
+edits = []
+edit_release = threading.Event()
+
+
+@server.gimp_tool(name="_test_edit")
+def _test_edit(label: str, wait: bool = False) -> dict:
+    edits.append(f"start {label}")
+    if wait:
+        edit_release.wait(5)
+    edits.append(f"end {label}")
+    return {"status": "ok"}
 
 
 def info_checks():
@@ -212,7 +235,52 @@ async def main():
               info_checks() == 3, gimp["commands"])
 
 
+async def wait_until(condition):
+    for _ in range(500):
+        if condition():
+            return True
+        await asyncio.sleep(0.01)
+    return False
+
+
+async def test_cancel():
+    edit = server.mcp._tool_manager.get_tool("_test_edit").fn
+
+    # Cancelled while the worker checks the version: the tool must not run afterwards.
+    reset("0.3.9")
+    edits.clear()
+    info_started.clear()
+    info_release.clear()
+    gimp["hold_info"] = True
+    task = asyncio.ensure_future(edit(label="a"))
+    started = await wait_until(info_started.is_set)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    gimp["hold_info"] = False
+    info_release.set()
+    r = await edit(label="b")
+    check("cancel during the version check: the client gets the cancellation",
+          started and task.cancelled(), f"started={started} task={task}")
+    check("cancel during the version check: the tool never runs, the next call does",
+          edits == ["start b", "end b"] and "Update the plugin" in r.get("version_warning", ""),
+          f"{edits} {r}")
+
+    # Cancelled after the tool started: it still finishes, as before.
+    edits.clear()
+    edit_release.clear()
+    task = asyncio.ensure_future(edit(label="c", wait=True))
+    started = await wait_until(lambda: "start c" in edits)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    edit_release.set()
+    await edit(label="d")
+    check("cancel after the tool started: it still finishes before the next call",
+          started and task.cancelled() and edits == ["start c", "end c", "start d", "end d"],
+          f"started={started} {edits}")
+
+
 anyio.run(main)
+anyio.run(test_cancel)
 
 print(f"\n{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

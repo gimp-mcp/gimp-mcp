@@ -209,18 +209,25 @@ mcp = MCPServer("GimpMCP", version=SERVER_VERSION, instructions=(
 #
 # The single worker takes calls from a FIFO queue, so they reach GIMP one at a time, in
 # the order they arrived, and never overlap. A cancelled call returns to the client at
-# once: if the worker had already started it, GIMP still finishes the command; if it
-# was still queued, it never runs.
+# once: if the worker had already started the tool, GIMP still finishes the command; if
+# it was still queued, or the worker was still checking the plugin's version for it
+# (issue #112), the tool never runs.
 _gimp_calls = queue.SimpleQueue()
 
 
 def _gimp_worker():
     while True:
-        future, fn, args, kwargs = _gimp_calls.get()
+        future, fn, args, kwargs, check_version = _gimp_calls.get()
         if not future.set_running_or_notify_cancel():
             continue  # cancelled while queued
         try:
-            future.set_result(fn(*args, **kwargs))
+            warning = _plugin_version_warning() if check_version else None
+            # Future.cancel() can't stop a running call, so _GimpCallWaiter.cancel()
+            # sets this instead. Nothing of the tool has reached GIMP yet.
+            if future.client_cancelled:
+                future.set_exception(concurrent.futures.CancelledError())
+                continue
+            future.set_result(_run_tool(fn, args, kwargs, warning))
         except BaseException as e:
             future.set_exception(e)
 
@@ -240,10 +247,13 @@ class _GimpCallWaiter(asyncio.Future):
     def __init__(self, call):
         super().__init__()
         self._call = call  # the concurrent.futures.Future the worker runs
+        call.client_cancelled = False
         loop = self.get_loop()
         call.add_done_callback(lambda c: loop.call_soon_threadsafe(self._copy_outcome, c))
 
     def cancel(self, msg=None):
+        # Tells the worker not to start the tool if it's still checking the version.
+        self._call.client_cancelled = True
         self._call.cancel()  # stops the call if the worker hasn't started it yet
         return super().cancel(msg)
 
@@ -312,9 +322,8 @@ def _add_version_warning(result, warning):
     return result
 
 
-def _call_with_version_check(fn, *args, **kwargs):
-    """Run a tool body on the worker thread, adding the version warning on a mismatch."""
-    warning = _plugin_version_warning()
+def _run_tool(fn, args, kwargs, warning):
+    """Run a tool body on the worker thread, adding the version warning, if any."""
     if warning is None:
         return fn(*args, **kwargs)
     try:
@@ -337,13 +346,11 @@ def gimp_tool(*tool_args, check_version=True, **tool_kwargs):
     The tools that report the versions themselves turn it off.
     """
     def decorate(fn):
-        run = functools.partial(_call_with_version_check, fn) if check_version else fn
-
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
             call = concurrent.futures.Future()
             waiter = _GimpCallWaiter(call)
-            _gimp_calls.put((call, run, args, kwargs))
+            _gimp_calls.put((call, fn, args, kwargs, check_version))
             try:
                 return await waiter
             except Exception as e:
