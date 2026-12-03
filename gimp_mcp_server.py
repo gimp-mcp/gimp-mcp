@@ -197,7 +197,11 @@ def _read_doc(name):
     return resources.files("gimp_mcp_docs").joinpath(name).read_text(encoding="utf-8")
 
 # MCP server
-mcp = MCPServer("GimpMCP", version=SERVER_VERSION, instructions="GIMP integration through MCP — with new_canvas, check_server, restart_server")
+mcp = MCPServer("GimpMCP", version=SERVER_VERSION, instructions=(
+    "GIMP integration through MCP — with new_canvas, check_server, restart_server. "
+    "When the GIMP plugin's version differs from this server's, every tool result carries a "
+    "version_warning: pass it on to the user, since some tools may fail or behave differently "
+    "until they update."))
 
 # Tool bodies block on socket I/O to the plugin, so they run on one worker thread
 # instead of on the MCP server's event loop (issue #83). The event loop stays free to answer
@@ -254,19 +258,92 @@ class _GimpCallWaiter(asyncio.Future):
             self.set_result(call.result())
 
 
-def gimp_tool(*tool_args, **tool_kwargs):
+# Issue #112: with `uvx gimp-mcp-plugin@latest` the server updates whenever the MCP client
+# restarts, while the plugin stays at the version last installed. Every tool call therefore
+# reports a version mismatch, not only check_server and get_gimp_info: otherwise a new
+# tool fails with "Unknown command type", and a new parameter or a plugin-side fix is
+# silently missing.
+#
+# The worker thread is the only one that reads or writes this. "warning" is None while
+# the versions match; "checked" says whether they have been compared yet. A match is
+# checked only once per server process: a server update starts a new process, and
+# install-plugin installs the plugin matching the server. A mismatch is checked again
+# before every call, so the warning goes away as soon as the user updates the plugin and
+# restarts GIMP, without restarting the MCP client.
+_plugin_version = {"checked": False, "warning": None}
+
+
+def _remember_version_status(status):
+    """Record a version_status() result for the version check on later tool calls."""
+    _plugin_version["checked"] = True
+    _plugin_version["warning"] = status.get("version_warning")
+
+
+def _plugin_version_warning():
+    """The version_warning for the GIMP plugin, or None if it matches or can't be checked.
+
+    If GIMP can't be reached, or get_gimp_info fails, there is no warning: the tool's own
+    call then reports what is wrong, and the next call checks again.
+    """
+    if _plugin_version["checked"] and _plugin_version["warning"] is None:
+        return None
+    try:
+        result = get_gimp_connection().send_command("get_gimp_info")
+    except Exception as e:
+        logger.info(f"Version check skipped: {e}")
+        return None
+    if not isinstance(result, dict) or result.get("status") != "success":
+        return None
+    results = result.get("results")
+    plugin_version = results.get("mcp_plugin_version") if isinstance(results, dict) else None
+    _remember_version_status(version_status(plugin_version))
+    return _plugin_version["warning"]
+
+
+def _add_version_warning(result, warning):
+    """Return a tool's result with the version warning added, in a form its type allows."""
+    if isinstance(result, dict):
+        return {**result, "version_warning": warning}
+    if isinstance(result, str):
+        return f"{result}\n\nversion_warning: {warning}"
+    if isinstance(result, Image):
+        # Image tools have no output schema, so a list of content blocks is fine.
+        return [result, f"version_warning: {warning}"]
+    return result
+
+
+def _call_with_version_check(fn, *args, **kwargs):
+    """Run a tool body on the worker thread, adding the version warning on a mismatch."""
+    warning = _plugin_version_warning()
+    if warning is None:
+        return fn(*args, **kwargs)
+    try:
+        result = fn(*args, **kwargs)
+    except Exception as e:
+        # The wrapper reports str(e) to the client.
+        raise Exception(f"{e}\n\nversion_warning: {warning}") from e
+    return _add_version_warning(result, warning)
+
+
+def gimp_tool(*tool_args, check_version=True, **tool_kwargs):
     """Like @mcp.tool(), but runs the blocking tool body on the GIMP worker thread.
 
     The MCP server gets an async wrapper; the module keeps the plain sync function, so
     tools can still call each other (restart_server -> check_server) and tests can
     call them directly.
+
+    With check_version, a call made while the GIMP plugin's version differs from the
+    server's returns the version_warning along with its result or error (issue #112).
+    The tools that report the versions themselves turn it off.
     """
     def decorate(fn):
+        run = functools.partial(_call_with_version_check, fn) if check_version else fn
+
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
             call = concurrent.futures.Future()
             waiter = _GimpCallWaiter(call)
-            _gimp_calls.put((call, fn, args, kwargs))
+            _gimp_calls.put((call, run, args, kwargs))
             try:
                 return await waiter
             except Exception as e:
@@ -279,7 +356,7 @@ def gimp_tool(*tool_args, **tool_kwargs):
     return decorate
 
 
-@gimp_tool()
+@gimp_tool(check_version=False)
 def check_server(ctx: Context) -> dict:
     """Check whether the GIMP MCP plugin socket is reachable and responding.
 
@@ -315,17 +392,19 @@ def check_server(ctx: Context) -> dict:
         }
     results = result.get("results", {})
     version = results.get("version", {}).get("version_method", "unknown")
+    status = version_status(results.get("mcp_plugin_version"))
+    _remember_version_status(status)
     return {
         "connected": True,
         "host": GIMP_HOST,
         "port": GIMP_PORT,
         "timeout_seconds": GIMP_TIMEOUT,
         "gimp_version": version,
-        **version_status(results.get("mcp_plugin_version")),
+        **status,
     }
 
 
-@gimp_tool()
+@gimp_tool(check_version=False)
 def restart_server(ctx: Context) -> dict:
     """Drop and re-establish the connection to the GIMP MCP plugin.
 
@@ -504,7 +583,7 @@ def get_image_metadata(ctx: Context) -> dict:
         raise Exception(f"Failed to get image metadata: {e}")
 
 
-@gimp_tool()
+@gimp_tool(check_version=False)
 def get_gimp_info(ctx: Context) -> dict:
     """Get comprehensive information about the GIMP installation and environment.
 
@@ -531,7 +610,9 @@ def get_gimp_info(ctx: Context) -> dict:
         result = conn.send_command("get_gimp_info")
         if result["status"] == "success":
             info = result["results"]
-            info.update(version_status(info.get("mcp_plugin_version")))
+            status = version_status(info.get("mcp_plugin_version"))
+            _remember_version_status(status)
+            info.update(status)
             info["timeout_seconds"] = GIMP_TIMEOUT
             return info
         else:

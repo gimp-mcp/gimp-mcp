@@ -190,7 +190,7 @@ the background. Check the image before retrying a cancelled edit, or it may be a
 
 ### Updating
 
-The plugin and the MCP server must be the same version. `check_server` and `get_gimp_info` report a mismatch and print the command that fixes it. To update both:
+The plugin and the MCP server must be the same version. When they differ, every tool's result includes a `version_warning` with the command that fixes it (so do `check_server` and `get_gimp_info`). To update both:
 
 1. Restart your MCP client. With `@latest`, it picks up the newest server.
 2. Run `uvx gimp-mcp-plugin@latest install-plugin` and restart GIMP.

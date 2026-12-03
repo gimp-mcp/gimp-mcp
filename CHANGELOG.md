@@ -8,10 +8,23 @@ The plugin and the MCP server must run exactly the same version. To upgrade, res
 MCP client so it starts the new server, then run `uvx gimp-mcp-plugin@latest install-plugin`
 and restart GIMP. If you pin the server to a version, install that version's plugin with
 `uvx gimp-mcp-plugin@X.Y.Z install-plugin`; from a checkout, run
-`uv run gimp_mcp_server.py install-plugin`. `check_server` and `get_gimp_info` print the
-right command when the versions differ.
+`uv run gimp_mcp_server.py install-plugin`. When the versions differ, tool results include a
+`version_warning` with the right command (before the next release, only `check_server` and
+`get_gimp_info` do).
 
 ## [Unreleased]
+
+### Changed
+- Every tool reports a version mismatch between the GIMP plugin and the MCP server, not
+  only `check_server` and `get_gimp_info` (#112). With `uvx gimp-mcp-plugin@latest`, the
+  server updates when the MCP client restarts while the plugin stays as installed; tools
+  then failed with errors such as `Unknown command type`, or ran with the old plugin's
+  behavior, without saying why. Now, while the versions differ, each result includes a
+  `version_warning` with the command that fixes it (as a key in dict results, after the
+  text of `call_api`, as a text block after the image of `get_image_bitmap` and
+  `get_state_snapshot`, and at the end of error messages). The warning goes away once the
+  plugin is updated and GIMP restarted, without restarting the MCP client. Works with any
+  installed plugin version.
 
 ### Fixed
 - `new_canvas` and `open_image` report a failure to open the image's window (#88). When

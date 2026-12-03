@@ -33,6 +33,10 @@ sys.path.insert(0, os.path.join(HERE, os.pardir))
 
 import gimp_mcp_server as server  # noqa: E402
 
+# These tools never talk to GIMP. Skip the version check (issue #112), which would
+# otherwise contact whatever listens on the GIMP port and could add a version_warning.
+server._plugin_version_warning = lambda: None
+
 failures = []
 
 
