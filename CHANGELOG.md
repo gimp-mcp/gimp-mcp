@@ -23,6 +23,11 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   can't read is now `{"error": ..., "description": ...}`, and the other color is still
   reported.
 
+### Fixed
+- `reorder_layer` no longer marks the image as changed when the layer is already at
+  `new_position`, or when GIMP would clamp `new_position` to where the layer already is (a
+  negative value for the top layer, a value past the end for the bottom one) (#136).
+
 ## [0.9.0] - 2026-12-03
 
 ### Changed

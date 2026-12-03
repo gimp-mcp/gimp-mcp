@@ -5030,10 +5030,17 @@ class MCPPlugin(Gimp.PlugIn):
                 layer_index = self._index(layer_index, "layer_index")
             image = self._get_image(image_index)
             layer = self._resolve_layer(image, layer_name, layer_index)
+            # The layer stays in its own group, and new_position is its index there.
+            parent = layer.get_parent()
+            siblings = parent.get_children() if parent else image.get_layers()
+            # GIMP clamps new_position to the stack (negative = top, past the
+            # end = bottom) and marks the image dirty even when the layer stays
+            # where it is (#136), so a move that changes nothing isn't made.
+            if max(0, min(new_position, len(siblings) - 1)) == image.get_item_position(layer):
+                return {"status": "success", "results": {"status": "success"}}
             # One call, so one undo step without an undo group; an empty group
-            # would mark the image dirty when GIMP refuses the move. The layer
-            # stays in its own group, and new_position is its index there.
-            self._check_ok(image.reorder_item(layer, layer.get_parent(), new_position),
+            # would mark the image dirty when GIMP refuses the move.
+            self._check_ok(image.reorder_item(layer, parent, new_position),
                            "Moving the layer")
             Gimp.displays_flush()
             return {"status": "success", "results": {"status": "success"}}

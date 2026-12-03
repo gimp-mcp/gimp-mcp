@@ -14,6 +14,8 @@ and checks that:
   delete_layer), and an unknown name is still an error;
 - reorder_layer moves a grouped layer within its group, also two levels deep,
   and leaves the top-level stack alone;
+- reorder_layer to the position a layer already has (also after GIMP clamps it)
+  leaves the image unchanged and not marked as changed (#136);
 - duplicate_layer puts the copy of a grouped layer directly above it, in its group;
 - layer_index still counts only top-level layers;
 - reorder_layer with no layer given moves the selected grouped layer within its group;
@@ -154,6 +156,19 @@ def main():
         check(tree() == [['grp', [['sub', ['deep']], 'b', 'a']], 'bottom', 'top'],
               "reorder_layer misplaced a top-level layer", tree())
         print("PASS: reorder_layer keeps grouped layers in their group")
+
+        # A move to where the layer already is changes nothing, also when GIMP
+        # clamps the position (negative = top, past the end = bottom) (#136).
+        before = tree()
+        for name, pos in (('a', 2), ('a', 9), ('sub', 0), ('sub', -1), ('deep', 0),
+                          ('deep', 5), ('top', 2), ('top', 50), ('grp', 0), ('grp', -3)):
+            py("_grp_img.clean_all()")
+            ok(cmd('reorder_layer', {'layer_name': name, 'new_position': pos}),
+               f"reorder_layer {name!r} to {pos}")
+            check(tree() == before, f"reorder_layer {name!r} to {pos} moved a layer", tree())
+            check(py("print(_grp_img.is_dirty())") == "False",
+                  f"reorder_layer {name!r} to {pos} marked the image as changed")
+        print("PASS: reorder_layer to the layer's own position leaves the image unchanged")
 
         # duplicate_layer puts the copy directly above the source, in its group.
         r = cmd('duplicate_layer', {'layer_name': 'a'})
