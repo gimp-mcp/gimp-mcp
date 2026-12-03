@@ -99,8 +99,9 @@ uvx gimp-mcp-plugin@X.Y.Z install-plugin
 ```
 
 Restart your MCP client so it starts the new server, and restart GIMP so it loads the new
-plugin. If only one of them restarts, every tool result carries a `version_warning` about the
-mismatch.
+plugin. Restart both: if only GIMP restarts, the old server remembers that the versions
+matched and ordinary tool calls don't warn, although `check_server` and `get_gimp_info` still
+report the mismatch.
 
 ## 6. Create the GitHub Release
 
@@ -133,7 +134,8 @@ versions have tags but no Release.
 ## If something goes wrong
 
 PyPI never accepts the same version number twice, even after you delete a release. To fix a bad
-release, bump to the next patch version and release again.
+release, release again with the next version: a patch, or a minor if the fix changes a tool's
+parameters or results (see step 1).
 
 ## Reference
 
