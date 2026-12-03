@@ -9,10 +9,12 @@ MCP client so it starts the new server, then run `uvx gimp-mcp-plugin@latest ins
 and restart GIMP. If you pin the server to a version, install that version's plugin with
 `uvx gimp-mcp-plugin@X.Y.Z install-plugin`; from a checkout, run
 `uv run gimp_mcp_server.py install-plugin`. When the versions differ, tool results include a
-`version_warning` with the right command (before the next release, only `check_server` and
-`get_gimp_info` do).
+`version_warning` with the right command (before 0.9.0, only `check_server` and
+`get_gimp_info` did).
 
 ## [Unreleased]
+
+## [0.9.0] - 2026-12-03
 
 ### Changed
 - Every tool reports a version mismatch between the GIMP plugin and the MCP server, not
@@ -533,7 +535,8 @@ First release on PyPI as `gimp-mcp-plugin` (#96).
 - `get_pixel_color` returns sRGB instead of linear values (#55).
 - The plugin no longer crashes after a client-side timeout (#82).
 
-[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gimp-mcp/gimp-mcp/compare/v0.6.1...v0.7.0
