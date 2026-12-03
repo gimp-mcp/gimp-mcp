@@ -8,8 +8,12 @@ Publishing, so the repo stores no API token.
 ## 1. Choose the version
 
 Versions follow [Semantic Versioning](https://semver.org/):
-- **Patch** (`0.3.0` → `0.3.1`): bug fixes only.
-- **Minor** (`0.3.0` → `0.4.0`): new tools, options or settings.
+- **Patch** (`0.3.0` → `0.3.1`): bug fixes only, with no change to any tool's parameters or
+  results.
+- **Minor** (`0.3.0` → `0.4.0`): new tools, options or settings, and any change to a tool's
+  parameters or results (a renamed or new field, a different format), even one made as part of
+  a bug fix. Clients and prompts may depend on the old shape. 0.9.0 is an example: its changes
+  were small, but they changed result formats.
 
 Each entry under `## [Unreleased]` in `CHANGELOG.md` is a candidate for the release.
 
@@ -17,8 +21,8 @@ Each entry under `## [Unreleased]` in `CHANGELOG.md` is a candidate for the rele
 
 On a branch off an up-to-date `main` (for example `release-X.Y.Z`):
 
-1. Bump the version in **three places**. They must match exactly: `check_server` and
-   `get_gimp_info` warn when the plugin and server versions differ, and
+1. Bump the version in **three places**. They must match exactly: when the plugin and server
+   versions differ, every tool result carries a `version_warning`, and
    `tests/test_version_handshake.py` checks the three match:
    - `pyproject.toml` → `version`
    - `gimp_mcp_server.py` → `SERVER_VERSION`
@@ -95,7 +99,8 @@ uvx gimp-mcp-plugin@X.Y.Z install-plugin
 ```
 
 Restart your MCP client so it starts the new server, and restart GIMP so it loads the new
-plugin. If only one of them restarts, `check_server` reports a version mismatch.
+plugin. If only one of them restarts, every tool result carries a `version_warning` about the
+mismatch.
 
 ## 6. Create the GitHub Release
 
