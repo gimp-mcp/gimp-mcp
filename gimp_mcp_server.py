@@ -369,7 +369,10 @@ def new_canvas(
     - image_id: internal GIMP image ID
     - width / height: confirmed dimensions
     - color_mode: confirmed mode
-    - display_opened: whether a GIMP window was opened
+    - display_opened: whether a GIMP window was opened (always false when GIMP runs
+      without a GUI, e.g. gimp -i)
+    - warning: present when GIMP has a GUI but the window could not be opened; the
+      image was still created and other tools can use it
 
     Examples:
     - new_canvas(1024, 1024) — white 1024x1024 RGB canvas
@@ -795,7 +798,10 @@ def open_image(ctx: Context, file_path: str) -> dict:
     - width / height: image dimensions in pixels
     - color_mode: RGB / Grayscale / Indexed
     - num_layers: number of layers in the image
-    - display_opened: whether a GIMP display window was created
+    - display_opened: whether a GIMP display window was created (always false when
+      GIMP runs without a GUI, e.g. gimp -i)
+    - warning: present when GIMP has a GUI but the window could not be opened; the
+      image was still opened and other tools can use it
     """
     try:
         conn = get_gimp_connection()

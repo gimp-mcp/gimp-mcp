@@ -235,6 +235,10 @@ def install_gi_stub(images, state):
 
         class Display:
             @staticmethod
+            def name():
+                return ":0"  # GUI mode; headless GIMP returns None
+
+            @staticmethod
             def new(image):
                 d = FakeDisplay3(image)
                 _LIVE["displays"].setdefault(image.get_id(), []).append(d)

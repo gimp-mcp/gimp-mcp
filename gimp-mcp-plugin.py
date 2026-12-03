@@ -2304,7 +2304,7 @@ class MCPPlugin(Gimp.PlugIn):
                 image.delete()
                 raise
 
-            display_opened = self._create_display(image)
+            display_fields = self._display_result(image)
 
             print(f"New canvas created: {width}x{height} {color_mode} fill={fill}")
             return {
@@ -2316,7 +2316,7 @@ class MCPPlugin(Gimp.PlugIn):
                     "color_mode": color_mode,
                     "fill": fill,
                     "resolution": resolution,
-                    "display_opened": display_opened
+                    **display_fields,
                 }
             }
         except Exception as e:
@@ -2331,22 +2331,38 @@ class MCPPlugin(Gimp.PlugIn):
     # SHARED HELPERS
     # =========================================================================
 
+    def _display_result(self, image):
+        """Open a display for image; return the result fields that report it.
+
+        Always has display_opened. A failure to open a window in GUI mode
+        adds a warning instead of failing the call: the image already exists,
+        and an error would leave it open without the caller knowing its id.
+        """
+        try:
+            return {"display_opened": self._create_display(image)}
+        except Exception as display_err:
+            print(f"[MCP] Display creation failed: {display_err}")
+            return {
+                "display_opened": False,
+                "warning": (f"No GIMP window could be opened for the image ({display_err}); "
+                            "the image itself was created and other tools can use it."),
+            }
+
     def _create_display(self, image):
         """Open a display for image; return True if one was created.
 
-        Headless runs (gimp -i) have no display backend: Gimp.Display.new()
-        raises "constructor returned NULL" there even though the image itself
-        is fine, so a failure here must not fail the calling operation.
+        Returns False without trying when GIMP has no GUI (gimp -i or a
+        console build), where Gimp.Display.name() is None and
+        Gimp.Display.new() would raise "constructor returned NULL". In GUI
+        mode a failure from Gimp.Display.new() is raised to the caller.
 
         The display is recorded in self._displays (image id -> Gimp.Display):
         GIMP 3.2 can't list an image's displays, so close_image and
         set_active_image can only reach windows the plugin opened.
         """
-        try:
-            display = Gimp.Display.new(image)
-        except Exception as display_err:
-            print(f"[MCP] Display creation skipped (headless?): {display_err}")
+        if Gimp.Display.name() is None:
             return False
+        display = Gimp.Display.new(image)
         self._displays[image.get_id()] = display
         # The display exists at this point; a failed refresh must not make the
         # caller report that no display was opened.
@@ -3522,7 +3538,7 @@ class MCPPlugin(Gimp.PlugIn):
             image = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, gio_file)
             if image is None:
                 return {"status": "error", "error": f"Could not open file: {file_path}"}
-            display_opened = self._create_display(image)
+            display_fields = self._display_result(image)
             base_type = image.get_base_type()
             mode_map = {
                 Gimp.ImageBaseType.RGB:     "RGB",
@@ -3537,7 +3553,7 @@ class MCPPlugin(Gimp.PlugIn):
                     "height":        image.get_height(),
                     "color_mode":    mode_map.get(base_type, str(base_type)),
                     "num_layers":    len(image.get_layers()),
-                    "display_opened": display_opened,
+                    **display_fields,
                 }
             }
         except Exception as e:

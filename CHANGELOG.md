@@ -13,6 +13,13 @@ right command when the versions differ.
 
 ## [Unreleased]
 
+### Fixed
+- `new_canvas` and `open_image` report a failure to open the image's window (#88). When
+  GIMP has a GUI but the window couldn't be opened, they returned `display_opened: false`
+  with the cause only in GIMP's output; they now add a `warning` with the cause. The image
+  is still created or opened. When GIMP runs without a GUI (`gimp -i`), they no longer try
+  to open a window and return `display_opened: false` without a warning, as before.
+
 ## [0.8.1] - 2026-12-03
 
 ### Fixed

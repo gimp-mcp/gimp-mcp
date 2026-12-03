@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""In-process regression test for headless open_image (PR #67).
+"""In-process regression test for open_image's display handling (#67, #88).
 
-`gimp -i` has no display backend, so Gimp.Display.new() raises
-"constructor returned NULL" even though the image loaded. _open_image
-must keep the image open and report display_opened: False instead of
-failing the whole operation.
+`gimp -i` has no display backend: Gimp.Display.name() is None there and
+Gimp.Display.new() would raise "constructor returned NULL". _open_image must
+not try to open a window then, and must report display_opened: False without
+a warning. In GUI mode a Display.new() failure must not fail the operation
+either, but it must come back as a warning instead of being hidden.
 
-Stubs gi.repository so the plugin imports without a running GIMP, makes
-Gimp.Display.new() raise, and asserts status == success with
-display_opened False. Exits 0 on pass, 1 on fail — no GIMP needed.
+Stubs gi.repository so the plugin imports without a running GIMP.
+Exits 0 on pass, 1 on fail — no GIMP needed.
 """
 import importlib.util
 import os
@@ -41,8 +41,12 @@ class FakeImage:
         return []
 
 
-def install_gi_stub(display_raises=False):
-    """Importable gi with fake Gimp/GLib/GObject for plugin module import."""
+def install_gi_stub(headless=False, display_raises=False):
+    """Importable gi with fake Gimp/GLib/GObject for plugin module import.
+
+    Returns a dict counting the Gimp.Display.new() calls.
+    """
+    calls = {"display_new": 0}
     gi = types.ModuleType("gi")
     gi.require_version = lambda *a, **k: None
     repository = types.ModuleType("gi.repository")
@@ -61,7 +65,12 @@ def install_gi_stub(display_raises=False):
 
         class Display:
             @staticmethod
+            def name():
+                return None if headless else ":0"
+
+            @staticmethod
             def new(image):
+                calls["display_new"] += 1
                 if display_raises:
                     raise ValueError("constructor returned NULL")
                 # Distinct sentinel so the success path yields a truthy display.
@@ -104,6 +113,7 @@ def install_gi_stub(display_raises=False):
     gi.repository = repository
     sys.modules["gi"] = gi
     sys.modules["gi.repository"] = repository
+    return calls
 
 
 def load_plugin():
@@ -113,12 +123,12 @@ def load_plugin():
     return mod
 
 
-def run_case(plugin, expect_display_opened):
-    """Call _open_image and check the returned metadata and display flag.
+def run_case(plugin, expect_display_opened, expect_warning):
+    """Call _open_image and check the returned metadata, display flag and warning.
 
-    Whether Display.new raises is fixed by install_gi_stub() before the
-    plugin module is loaded, so each case loads its own module copy.
-    Returns a list of failure descriptions (empty = pass).
+    GUI or headless mode and whether Display.new raises are fixed by
+    install_gi_stub() before the plugin module is loaded, so each case loads
+    its own module copy. Returns a list of failure descriptions (empty = pass).
     """
     res = plugin._open_image({"file_path": "/tmp/fake-test-image.png"})
     failures = []
@@ -137,33 +147,47 @@ def run_case(plugin, expect_display_opened):
     if results.get("display_opened") is not expect_display_opened:
         failures.append(f"display_opened={results.get('display_opened')!r}, "
                         f"expected {expect_display_opened}")
+    warning = results.get("warning")
+    if expect_warning and not (isinstance(warning, str)
+                               and "constructor returned NULL" in warning):
+        failures.append(f"warning={warning!r}, expected one naming the display error")
+    if not expect_warning and "warning" in results:
+        failures.append(f"warning={warning!r}, expected none")
     return failures
 
 
 def main():
-    # Case 1: headless — Display.new raises, image must survive with
-    # display_opened False.
-    install_gi_stub(display_raises=True)
-    case1 = load_plugin()
-    f1 = run_case(case1.MCPPlugin(), False)
+    failures = []
+
+    # Case 1: headless — Display.name() is None, so Display.new() (which
+    # would raise) must not be called; the image survives with
+    # display_opened False and no warning.
+    calls = install_gi_stub(headless=True, display_raises=True)
+    f1 = run_case(load_plugin().MCPPlugin(), False, expect_warning=False)
+    if calls["display_new"]:
+        f1.append(f"Display.new() called {calls['display_new']} time(s), expected 0")
+    failures += [f"headless case: {f}" for f in f1]
 
     # Case 2: graphical success path — Display.new succeeds; a regression
     # that always reports False would be caught here.
-    install_gi_stub(display_raises=False)
-    case2 = load_plugin()
-    f2 = run_case(case2.MCPPlugin(), True)
+    install_gi_stub()
+    f2 = run_case(load_plugin().MCPPlugin(), True, expect_warning=False)
+    failures += [f"graphical case: {f}" for f in f2]
 
-    failures = [f"headless case: {f}" for f in f1] + \
-               [f"graphical case: {f}" for f in f2]
+    # Case 3: graphical failure — Display.new raises in GUI mode; the image
+    # survives with display_opened False and a warning naming the error.
+    install_gi_stub(display_raises=True)
+    f3 = run_case(load_plugin().MCPPlugin(), False, expect_warning=True)
+    failures += [f"graphical failure case: {f}" for f in f3]
 
     if failures:
         print("FAIL: test_open_image_headless")
         for f in failures:
             print("  -", f)
         return 1
-    print("PASS: test_open_image_headless — _open_image reports "
-          "display_opened False when Gimp.Display.new() fails and True when "
-          "it succeeds")
+    print("PASS: test_open_image_headless — _open_image skips the display "
+          "when headless, reports display_opened True when it opens, and "
+          "warns when it fails in GUI mode")
     return 0
 
 
