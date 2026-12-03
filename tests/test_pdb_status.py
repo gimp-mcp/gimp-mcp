@@ -48,6 +48,49 @@ DIRECT_OK = {"value": True}
 # GIMP rejects the call.
 ITEM_RESULT = {"value": "merged-layer"}
 
+# Ranges of number arguments the tools check values against (#152, #160), as
+# GIMP 3.2.8 reports them. 2 ** 31 - 1 and G_MAXDOUBLE mean unbounded.
+MAX_DOUBLE = 1.7976931348623157e308
+PDB_ARG_RANGES = {
+    "gimp-drawable-hue-saturation": {
+        "hue-offset": (-180.0, 180.0), "lightness": (-100.0, 100.0),
+        "saturation": (-100.0, 100.0)},
+    "gimp-drawable-color-balance": {
+        "cyan-red": (-100.0, 100.0), "magenta-green": (-100.0, 100.0),
+        "yellow-blue": (-100.0, 100.0)},
+}
+GEGL_RANGES = {
+    "gegl:gaussian-blur": {"std-dev-x": (0.0, 1500.0), "std-dev-y": (0.0, 1500.0)},
+    "gegl:unsharp-mask": {"std-dev": (0.0, 1500.0), "scale": (0.0, 300.0),
+                          "threshold": (0.0, 1.0)},
+    "gegl:noise-reduction": {"iterations": (0, 32)},
+    "gegl:pixelize": {"size-x": (1, 2 ** 31 - 1), "size-y": (1, 2 ** 31 - 1)},
+    "gegl:emboss": {"azimuth": (0.0, 360.0), "elevation": (0.0, 180.0), "depth": (1, 100)},
+    "gegl:vignette": {"softness": (0.0, 1.0), "radius": (0.0, MAX_DOUBLE)},
+    "gegl:noise-hsv": {"value-distance": (0.0, 1.0)},
+}
+
+
+class FakePspec:
+    """Stand-in for a number GParamSpec: name, minimum, maximum."""
+
+    def __init__(self, name, bounds):
+        self.name = name
+        self.minimum, self.maximum = bounds
+
+
+class FakePspecArray:
+    """Stand-in for the array Gimp.DrawableFilter.operation_get_pspecs() returns."""
+
+    def __init__(self, pspecs):
+        self._pspecs = pspecs
+
+    def length(self):
+        return len(self._pspecs)
+
+    def index(self, i):
+        return self._pspecs[i]
+
 
 class FakeLayer:
     def get_name(self):
@@ -150,6 +193,10 @@ class FakeProc:
 
     def get_name(self):
         return self._name
+
+    def find_argument(self, name):
+        bounds = PDB_ARG_RANGES.get(self._name, {}).get(name)
+        return FakePspec(name, bounds) if bounds else None
 
     def create_config(self):
         CONFIG.clear()
@@ -395,6 +442,12 @@ def install_gi_stub():
             def is_empty(image):
                 # fill_layer: no selection to keep, so it clears its own.
                 return True
+
+        class DrawableFilter:
+            @staticmethod
+            def operation_get_pspecs(op_name):
+                return FakePspecArray([FakePspec(name, bounds) for name, bounds
+                                       in GEGL_RANGES.get(op_name, {}).items()])
 
         class Drawable:
             @staticmethod

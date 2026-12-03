@@ -2503,6 +2503,72 @@ class MCPPlugin(Gimp.PlugIn):
         return layer
 
     @staticmethod
+    def _number(value, name, lo=None, hi=None, scale=1.0):
+        """Return value as a float; raise unless it is a finite number within range.
+
+        lo and hi bound value * scale, the number GIMP is given, and may be
+        None for no bound; the error quotes them on the tool's scale, leaving
+        out an end GIMP marks as unbounded (G_MAXDOUBLE, G_MAXINT) unless the
+        value is past it. Checked
+        before any undo group opens or any edit is made, since GIMP takes these
+        numbers without an error: it replaces one outside an argument's range,
+        NaN included, with the argument's default (#152), and NaN passes every
+        comparison in the tools' own checks (#160).
+        """
+        if isinstance(value, bool):
+            raise ValueError(f"{name} must be a number, got {value!r}")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{name} must be a number, got {value!r}") from None
+        if not math.isfinite(number):
+            raise ValueError(f"{name} must be a finite number, got {value!r}")
+        low  = lo is not None and number * scale < lo
+        high = hi is not None and number * scale > hi
+        if low or high:
+            def shown(bound):
+                # Whole numbers in full (2147483647, not 2.14748e+09); :g
+                # rounds away float noise such as 300 / 0.01 = 29999.999999999996.
+                bound /= scale
+                return str(int(bound)) if float(bound).is_integer() else f"{bound:g}"
+            show_lo = lo is not None and (low or abs(lo) < 2 ** 31 - 1)
+            show_hi = hi is not None and (high or abs(hi) < 2 ** 31 - 1)
+            if show_lo and show_hi:
+                limits = f"between {shown(lo)} and {shown(hi)}"
+            elif show_lo:
+                limits = f"at least {shown(lo)}"
+            else:
+                limits = f"at most {shown(hi)}"
+            raise ValueError(f"{name} must be {limits}, got {value!r}")
+        return number
+
+    def _pdb_number(self, proc, arg, value, name, scale=1.0):
+        """Check a tool parameter against the range of the PDB argument it is sent as.
+
+        A config doesn't refuse a number outside the argument's range: it keeps
+        the argument's default, often its minimum, and the procedure then runs
+        with that and returns SUCCESS (#152). So the range is read from GIMP.
+        """
+        pspec = proc.find_argument(arg)
+        if pspec is None:
+            raise RuntimeError(f"{proc.get_name()} has no argument {arg!r}")
+        return self._number(value, name, pspec.minimum, pspec.maximum, scale)
+
+    def _gegl_number(self, op_name, key, value, name, scale=1.0):
+        """Check a tool parameter against the range of the GEGL property it is sent as.
+
+        _apply_gegl_filter() checks the property too, but only inside the tool's
+        undo group, so a bad value left the image marked as changed, and the
+        error named the GEGL property instead of the tool's parameter (#160).
+        """
+        pspecs = Gimp.DrawableFilter.operation_get_pspecs(op_name)
+        for i in range(pspecs.length()):
+            pspec = pspecs.index(i)
+            if pspec.name == key:
+                return self._number(value, name, pspec.minimum, pspec.maximum, scale)
+        raise RuntimeError(f"{op_name} has no property {key!r}")
+
+    @staticmethod
     def _whole(value, name):
         """Return value as an int; raise unless it is a whole number.
 
@@ -4037,17 +4103,19 @@ class MCPPlugin(Gimp.PlugIn):
             }
             image_index  = self._index(params.get("image_index", 0), "image_index")
             layer_name   = params.get("layer_name", None)
-            hue          = float(params.get("hue", 0))
-            saturation   = float(params.get("saturation", 0))
-            lightness    = float(params.get("lightness", 0))
             color_range  = params.get("color_range", "all")
+            hue_range = self._option("color_range", color_range, HUE_RANGE_MAP)
+            proc = self._lookup_pdb("gimp-drawable-hue-saturation")
+            hue        = self._pdb_number(proc, "hue-offset", params.get("hue", 0), "hue")
+            saturation = self._pdb_number(proc, "saturation", params.get("saturation", 0),
+                                          "saturation")
+            lightness  = self._pdb_number(proc, "lightness", params.get("lightness", 0),
+                                          "lightness")
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
-            hue_range = self._option("color_range", color_range, HUE_RANGE_MAP)
             image.undo_group_start()
             try:
-                proc = self._lookup_pdb("gimp-drawable-hue-saturation")
                 cfg = proc.create_config()
                 cfg.set_property("drawable", drawable)
                 cfg.set_property("hue-range", hue_range)
@@ -4074,17 +4142,17 @@ class MCPPlugin(Gimp.PlugIn):
             }
             image_index    = self._index(params.get("image_index", 0), "image_index")
             layer_name     = params.get("layer_name", None)
-            cyan_red       = float(params.get("cyan_red", 0))
-            magenta_green  = float(params.get("magenta_green", 0))
-            yellow_blue    = float(params.get("yellow_blue", 0))
             range_str      = params.get("range", "midtones")
+            color_range = self._option("range", range_str, RANGE_MAP)
+            proc = self._lookup_pdb("gimp-drawable-color-balance")
+            cyan_red, magenta_green, yellow_blue = (
+                self._pdb_number(proc, name.replace("_", "-"), params.get(name, 0), name)
+                for name in ("cyan_red", "magenta_green", "yellow_blue"))
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
-            color_range = self._option("range", range_str, RANGE_MAP)
             image.undo_group_start()
             try:
-                proc = self._lookup_pdb("gimp-drawable-color-balance")
                 cfg = proc.create_config()
                 cfg.set_property("drawable",      drawable)
                 cfg.set_property("transfer-mode", color_range)
@@ -4105,8 +4173,12 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            amount      = float(params.get("amount", 50.0))
-            radius      = float(params.get("radius", 3.0))
+            # Checked against the GEGL filter's ranges, also used when the
+            # plug-in-unsharp-mask procedure exists (it doesn't in GIMP 3.2).
+            amount      = self._gegl_number("gegl:unsharp-mask", "scale",
+                                            params.get("amount", 50.0), "amount", scale=0.01)
+            radius      = self._gegl_number("gegl:unsharp-mask", "std-dev",
+                                            params.get("radius", 3.0), "radius")
             raw_threshold = params.get("threshold", 0)
             # Checked before the undo group: the GEGL range check failed inside
             # it (image marked as changed, threshold quoted on GEGL's 0-1
@@ -4147,8 +4219,11 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            radius_x    = float(params.get("radius_x", 5.0))
-            radius_y    = float(params.get("radius_y", 5.0))
+            # Checked against the GEGL filter's ranges, also used when the
+            # plug-in-gauss procedure exists (it doesn't in GIMP 3.2).
+            radius_x, radius_y = (
+                self._gegl_number("gegl:gaussian-blur", key, params.get(name, 5.0), name)
+                for name, key in (("radius_x", "std-dev-x"), ("radius_y", "std-dev-y")))
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
@@ -4181,7 +4256,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            strength    = int(params.get("strength", 50))
+            strength    = self._whole(params.get("strength", 50), "strength")
+            self._number(strength, "strength", 0, 100)
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
@@ -4595,7 +4671,7 @@ class MCPPlugin(Gimp.PlugIn):
             width   = int(params.get("width"))
             height  = int(params.get("height"))
             operation = params.get("operation", "replace")
-            feather   = float(params.get("feather", 0))
+            feather   = self._number(params.get("feather", 0), "feather", lo=0)
             image = self._get_image(image_index)
             op = self._channel_ops_from_string(operation)
             image.select_rectangle(op, x, y, width, height)
@@ -4615,7 +4691,7 @@ class MCPPlugin(Gimp.PlugIn):
             width   = int(params.get("width"))
             height  = int(params.get("height"))
             operation = params.get("operation", "replace")
-            feather   = float(params.get("feather", 0))
+            feather   = self._number(params.get("feather", 0), "feather", lo=0)
             image = self._get_image(image_index)
             op = self._channel_ops_from_string(operation)
             image.select_ellipse(op, x, y, width, height)
@@ -4845,7 +4921,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             name        = params.get("name", "New Layer")
-            opacity     = float(params.get("opacity", 100))
+            # NaN made Gimp.Layer.new fail with "constructor returned NULL".
+            opacity     = self._number(params.get("opacity", 100), "opacity", 0, 100)
             blend_mode  = params.get("blend_mode", "NORMAL")
             position    = int(params.get("position", -1))
             fill        = params.get("fill", "transparent")
@@ -5246,10 +5323,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            x1 = float(params.get("x1", 0))
-            y1 = float(params.get("y1", 0))
-            x2 = float(params.get("x2", 0))
-            y2 = float(params.get("y2", 0))
+            # NaN or inf drew nothing and reported success.
+            x1, y1, x2, y2 = (self._number(params.get(k, 0), k) for k in ("x1", "y1", "x2", "y2"))
             color_str  = params.get("color", None)
             line_width = float(params.get("width", 2.0))
             tool       = self._option("tool", params.get("tool", "pencil"),
@@ -5468,7 +5543,8 @@ class MCPPlugin(Gimp.PlugIn):
                 for k in keys:
                     v = params.get(k, None)
                     if v is not None:
-                        return float(v)
+                        # GIMP refused NaN only after the undo group opened.
+                        return self._number(v, k)
                 return float(default)
 
             x1 = _coord("x1", "start_x", default=0)
@@ -5640,7 +5716,10 @@ class MCPPlugin(Gimp.PlugIn):
             font        = params.get("font")
             if font is None:
                 font = "Sans-serif"
-            size        = int(params.get("size", 24))
+            size        = self._number(params.get("size", 24), "size")
+            if not 0 < size <= 8192:
+                raise ValueError(f"size must be greater than 0 and at most 8192, "
+                                 f"got {params.get('size')!r}")
             color_str   = params.get("color", "black")
 
             image      = self._get_image(image_index)
@@ -6087,7 +6166,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            radius      = float(params.get("radius", 5.0))
+            radius      = self._gegl_number("gegl:gaussian-blur", "std-dev-x",
+                                            params.get("radius", 5.0), "radius")
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
@@ -6109,7 +6189,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            block_size  = int(params.get("block_size", 10))
+            block_size  = self._whole(params.get("block_size", 10), "block_size")
+            self._gegl_number("gegl:pixelize", "size-x", block_size, "block_size")
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
@@ -6131,9 +6212,14 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            azimuth     = float(params.get("azimuth", 315))
-            elevation   = float(params.get("elevation", 45))
-            depth       = float(params.get("depth", 2))
+            azimuth     = self._gegl_number("gegl:emboss", "azimuth",
+                                            params.get("azimuth", 315), "azimuth")
+            elevation   = self._gegl_number("gegl:emboss", "elevation",
+                                            params.get("elevation", 45), "elevation")
+            # A whole number for GEGL; round() raised for NaN ("cannot convert
+            # float NaN to integer").
+            depth       = round(self._gegl_number("gegl:emboss", "depth",
+                                                  params.get("depth", 2), "depth"))
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
@@ -6142,7 +6228,7 @@ class MCPPlugin(Gimp.PlugIn):
                 self._apply_gegl_filter(image, drawable, "gegl:emboss", {
                     "azimuth":   azimuth,
                     "elevation": elevation,
-                    "depth":     int(round(depth)),
+                    "depth":     depth,
                     "type":      "emboss",
                 })
             finally:
@@ -6157,7 +6243,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            softness    = float(params.get("softness", 0.8))
+            softness    = self._gegl_number("gegl:vignette", "softness",
+                                            params.get("softness", 0.8), "softness")
             shape       = str(params.get("shape", "circle")).lower()
             if shape not in VIGNETTE_SHAPES:
                 return {"status": "error", "error": f"shape must be one of {', '.join(VIGNETTE_SHAPES)}"}
@@ -6183,7 +6270,8 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             image_index = self._index(params.get("image_index", 0), "image_index")
             layer_name  = params.get("layer_name", None)
-            amount      = float(params.get("amount", 0.2))
+            amount      = self._gegl_number("gegl:noise-hsv", "value-distance",
+                                            params.get("amount", 0.2), "amount")
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)

@@ -24,6 +24,24 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   reported.
 
 ### Fixed
+- Numbers outside a tool's range, `NaN` and infinity are now an error that names the
+  tool's parameter and its allowed range, returned before the image is changed or marked as
+  changed (#152, #160). GIMP silently replaced them, or they slipped past the tools' own
+  checks: `adjust_hue_saturation(hue=500)` (or `hue=NaN`) rotated the hue by -180 and
+  reported success, and `adjust_color_balance` did the same with its values; a `NaN`
+  `feather` in `select_rectangle` and `select_ellipse` meant no feather, and a negative one
+  was ignored; `draw_line` with a `NaN` coordinate drew nothing and reported success;
+  `add_text` with a `size` of 0 or less, or above 8192, made a text layer of size 0. The
+  filter tools (`sharpen`, `blur`, `apply_gaussian_blur`, `apply_pixelate`, `apply_emboss`,
+  `apply_vignette`, `apply_noise`) and `gradient_fill` failed, but only after marking the
+  image as changed, and the filter tools' errors named GEGL's property on its own scale
+  (`gegl:unsharp-mask scale=300.01 is outside [0.0, 300.0]` for `amount=30001`).
+  `create_layer` with a `NaN` or out-of-range `opacity` now says so instead of
+  `constructor returned NULL`. The ranges come from GIMP: `hue` is -180 to 180,
+  `saturation`, `lightness` and the color balance values -100 to 100, `sharpen`'s `amount`
+  0-30000 and `radius` 0-1500, blur radii 0-1500, `apply_emboss`'s `elevation` 0-180 and
+  `depth` 1-100. `add_text`'s `size` must be above 0 and at most 8192, as in `edit_text`,
+  and `denoise`'s `strength` 0-100, as documented (101 to 659 used to work).
 - `reorder_layer` no longer marks the image as changed when the layer is already at
   `new_position`, or when GIMP would clamp `new_position` to where the layer already is (a
   negative value for the top layer, a value past the end for the bottom one) (#136).
