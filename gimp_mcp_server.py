@@ -2730,7 +2730,7 @@ def apply_pixelate(
     """Pixelate a layer using a mosaic/block effect.
 
     Parameters:
-    - block_size: Size of each mosaic block in pixels, 1 or more (default 10)
+    - block_size: Size of each mosaic block in pixels, 1-2147483647 (default 10)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
