@@ -24,6 +24,9 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   reported.
 
 ### Fixed
+- `desaturate` on a grayscale layer succeeds and leaves it as it is, and on an indexed image
+  it is an error that says to convert the image to RGB first (#162). Both failed with
+  `gimp-drawable-desaturate failed (execution-error)`, after marking the image as changed.
 - Numbers outside a tool's range, `NaN` and infinity are now an error that names the
   tool's parameter and its allowed range, returned before the image is changed or marked as
   changed (#152, #160). GIMP silently replaced them, or they slipped past the tools' own

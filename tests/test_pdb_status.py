@@ -109,6 +109,14 @@ class FakeLayer:
     def is_group(self):
         return False
 
+    # An RGB layer: curves may change any of its color channels, and desaturate
+    # runs on it.
+    def is_gray(self):
+        return False
+
+    def is_indexed(self):
+        return False
+
     # Unlocked, at the top level: the tools may change its pixels.
     def get_lock_content(self):
         return False
@@ -231,13 +239,6 @@ class FakeDrawable(FakeLayer):
     def curves_spline(self, channel, points):
         CALLS.append(("curves_spline", self.curves_result))
         return self.curves_result
-
-    # An RGB layer: curves may change any of its color channels.
-    def is_gray(self):
-        return False
-
-    def is_indexed(self):
-        return False
 
 
 PRECISIONS = []  # precisions passed to Gimp.Image.new_with_precision

@@ -4291,6 +4291,14 @@ class MCPPlugin(Gimp.PlugIn):
             drawable = self._resolve_layer(image, layer_name, None)
             self._check_writable(drawable)
             mode = self._option("mode", mode_str, MODE_MAP)
+            # gimp-drawable-desaturate only takes RGB layers; anything else
+            # failed with a bare "execution-error" inside the undo group, which
+            # marked the image changed (#162). Checked here, before the group.
+            if drawable.is_gray():
+                return {"status": "success", "results": {"status": "success"}}  # already gray
+            if drawable.is_indexed():
+                raise ValueError(f"layer {drawable.get_name()!r} is indexed; desaturate needs "
+                                 f"an RGB image, convert it first (convert_color_mode RGB)")
             image.undo_group_start()
             try:
                 proc = self._lookup_pdb("gimp-drawable-desaturate")

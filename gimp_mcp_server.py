@@ -1379,6 +1379,9 @@ def desaturate(
 ) -> dict:
     """Convert a layer to grayscale (desaturate).
 
+    The image stays RGB. A grayscale layer is already gray: it is left as it is, and the
+    call succeeds. An indexed image is an error; convert it first (convert_color_mode RGB).
+
     Parameters:
     - mode: Desaturation algorithm — "luminosity" (default), "luma", "average", "lightness"
     - image_index: Target image index (default 0)
