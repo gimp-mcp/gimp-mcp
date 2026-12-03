@@ -41,7 +41,10 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   `saturation`, `lightness` and the color balance values -100 to 100, `sharpen`'s `amount`
   0-30000 and `radius` 0-1500, blur radii 0-1500, `apply_emboss`'s `elevation` 0-180 and
   `depth` 1-100. `add_text`'s `size` must be above 0 and at most 8192, as in `edit_text`,
-  and `denoise`'s `strength` 0-100, as documented (101 to 659 used to work).
+  and `denoise`'s `strength` 0-100, as documented (101 to 659 used to work). The tool
+  descriptions now give these ranges: `sharpen`'s `amount` used to say 0-500 and
+  `apply_emboss`'s `elevation` 0-90, and the blur radii, `block_size`, `feather` and the
+  text sizes had no range.
 - `reorder_layer` no longer marks the image as changed when the layer is already at
   `new_position`, or when GIMP would clamp `new_position` to where the layer already is (a
   negative value for the top layer, a value past the end for the bottom one) (#136).

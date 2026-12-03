@@ -1279,8 +1279,8 @@ def sharpen(
     """Sharpen a layer using unsharp mask.
 
     Parameters:
-    - amount: Sharpening strength 0-500 (default 50.0)
-    - radius: Blur radius for the mask in pixels (default 3.0)
+    - amount: Sharpening strength in percent, 0-30000 (default 50.0)
+    - radius: Blur radius for the mask in pixels, 0-1500 (default 3.0)
     - threshold: Minimum difference before sharpening is applied, a whole number 0-255
       (default 0)
     - image_index: Target image index (default 0)
@@ -1316,8 +1316,8 @@ def blur(
     """Apply Gaussian blur to a layer.
 
     Parameters:
-    - radius_x: Horizontal blur radius in pixels (default 5.0)
-    - radius_y: Vertical blur radius in pixels (default 5.0)
+    - radius_x: Horizontal blur radius in pixels, 0-1500 (default 5.0)
+    - radius_y: Vertical blur radius in pixels, 0-1500 (default 5.0)
     - image_index: Target image index (default 0)
     - layer_name: Layer to blur; defaults to the selected layer, else the top layer
 
@@ -1688,7 +1688,7 @@ def select_rectangle(
     - x, y: Top-left corner of the selection
     - width, height: Dimensions of the selection
     - operation: "replace" (default), "add", "subtract", "intersect"
-    - feather: Feather radius in pixels (default 0 = no feather)
+    - feather: Feather radius in pixels, 0 or more (default 0 = no feather)
     - image_index: Target image index (default 0)
 
     Returns status dict.
@@ -1724,7 +1724,7 @@ def select_ellipse(
     - x, y: Top-left corner of the bounding box
     - width, height: Bounding box dimensions
     - operation: "replace" (default), "add", "subtract", "intersect"
-    - feather: Feather radius in pixels (default 0)
+    - feather: Feather radius in pixels, 0 or more (default 0 = no feather)
     - image_index: Target image index (default 0)
 
     Returns status dict.
@@ -2562,7 +2562,7 @@ def add_text(
     - font: Font name, as listed by list_fonts (default "Sans-serif"). Common
       GIMP 2 aliases (such as "Sans") resolve to their GIMP 3 names; an unknown
       name falls back to a default font and adds a warning to the result.
-    - size: Font size in pixels (default 24)
+    - size: Font size in pixels, above 0 and at most 8192 (default 24)
     - color: Text color (CSS name, hex, or rgb() string; default "black")
     - image_index: Target image index (default 0)
 
@@ -2603,7 +2603,7 @@ def edit_text(
     - font: New font name, as listed by list_fonts (omit, or pass an empty name,
       to leave unchanged). Common GIMP 2 aliases resolve to their GIMP 3 names; an unknown name falls
       back to a default font and adds a warning to the result.
-    - size: New font size in pixels (omit to leave unchanged)
+    - size: New font size in pixels, above 0 and at most 8192 (omit to leave unchanged)
     - color: New text color (omit to leave unchanged)
     - image_index: Target image index (default 0)
 
@@ -2701,7 +2701,7 @@ def apply_gaussian_blur(
     """Apply Gaussian blur as a destructive filter operation.
 
     Parameters:
-    - radius: Blur radius in pixels (default 5.0)
+    - radius: Blur radius in pixels, 0-1500 (default 5.0)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
@@ -2730,7 +2730,7 @@ def apply_pixelate(
     """Pixelate a layer using a mosaic/block effect.
 
     Parameters:
-    - block_size: Size of each mosaic block in pixels (default 10)
+    - block_size: Size of each mosaic block in pixels, 1 or more (default 10)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
@@ -2762,7 +2762,7 @@ def apply_emboss(
 
     Parameters:
     - azimuth: Light direction in degrees 0-360 (default 315 = top-left)
-    - elevation: Light elevation angle 0-90 (default 45)
+    - elevation: Light elevation angle 0-180; 90 = light from straight above (default 45)
     - depth: Effect depth/intensity, 1-100 (default 2)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
