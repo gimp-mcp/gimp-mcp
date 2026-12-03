@@ -2078,38 +2078,23 @@ class MCPPlugin(Gimp.PlugIn):
 
             context_state = {}
 
-            # Get foreground and background colors
-            try:
-                fg_color = Gimp.context_get_foreground()
-                bg_color = Gimp.context_get_background()
-
-                # Convert colors to RGB values
-                context_state["foreground_color"] = {
-                    "color_object": str(fg_color),
-                    "description": "Current foreground color"
-                }
-                context_state["background_color"] = {
-                    "color_object": str(bg_color),
-                    "description": "Current background color"
-                }
-
-                # Try to get RGB values if possible
+            # Foreground and background colors, as sRGB like get_pixel_color
+            # (#85): Gegl.Color.get_rgba() gives linear-light values, which
+            # read as much darker colors (#808080 -> 0.216 per channel).
+            for key, getter, description in (
+                ("foreground_color", Gimp.context_get_foreground, "Current foreground color"),
+                ("background_color", Gimp.context_get_background, "Current background color"),
+            ):
                 try:
-                    if hasattr(fg_color, 'get_rgba'):
-                        rgba = fg_color.get_rgba()
-                        context_state["foreground_color"]["rgba"] = list(rgba) if rgba else None
-                except Exception as color_error:
-                    context_state["foreground_color"]["rgba_error"] = str(color_error)
-
-                try:
-                    if hasattr(bg_color, 'get_rgba'):
-                        rgba = bg_color.get_rgba()
-                        context_state["background_color"]["rgba"] = list(rgba) if rgba else None
-                except Exception as color_error:
-                    context_state["background_color"]["rgba_error"] = str(color_error)
-
-            except Exception as color_err:
-                context_state["colors_error"] = str(color_err)
+                    red, green, blue, alpha = srgb_bytes_from_color(getter())
+                    context_state[key] = {
+                        "color_hex": f"#{red:02x}{green:02x}{blue:02x}",
+                        "color_rgb": [red, green, blue],
+                        "alpha": alpha,
+                        "description": description,
+                    }
+                except Exception as color_err:
+                    context_state[key] = {"error": str(color_err), "description": description}
 
             # Get brush information
             try:

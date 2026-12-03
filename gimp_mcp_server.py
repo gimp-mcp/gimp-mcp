@@ -713,7 +713,9 @@ def get_context_state(ctx: Context) -> dict:
     Check context state before operations that depend on specific settings.
 
     Returns information about:
-    - Foreground and background colors (RGB/RGBA values)
+    - Foreground and background colors, as sRGB like get_pixel_color: color_hex
+      ("#rrggbb"), color_rgb ([r, g, b], 0-255) and alpha (0-255); a color GIMP
+      can't read has an "error" key instead
     - Current brush and its properties
     - Opacity setting (0-100%)
     - Paint/blend mode

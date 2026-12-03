@@ -14,6 +14,15 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 
 ## [Unreleased]
 
+### Changed
+- `get_context_state` reports the foreground and background colors as sRGB, in the same
+  format as `get_pixel_color`: `color_hex` (`"#rrggbb"`), `color_rgb` (0-255) and `alpha`
+  (0-255) (#85). It returned GIMP's linear-light values as `rgba` floats, so a color made
+  from them came out much darker (`#808080` read back as about 0.216 per channel, not 0.5).
+  The `rgba`, `color_object`, `rgba_error` and `colors_error` keys are gone: a color GIMP
+  can't read is now `{"error": ..., "description": ...}`, and the other color is still
+  reported.
+
 ## [0.9.0] - 2026-12-03
 
 ### Changed

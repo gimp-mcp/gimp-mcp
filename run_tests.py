@@ -459,8 +459,8 @@ t('ds_set_foreground', cmd('set_colors', {'foreground': '#00ff00'}))
 t('ds_box', cmd('apply_drop_shadow', {'image_index': 0, 'layer_name': 'Box', 'offset_x': 8,
                                       'offset_y': 8, 'blur_radius': 4, 'opacity': 50}))
 # The shadow is black, but the user's foreground color stays green.
-_fg = cmd('get_context_state', {}).get('results', {}).get('foreground_color', {}).get('rgba')
-chk('ds_keeps_foreground', _fg is not None and [round(v, 3) for v in _fg] == [0.0, 1.0, 0.0, 1.0], _fg)
+_fg = cmd('get_context_state', {}).get('results', {}).get('foreground_color', {}).get('color_hex')
+chk('ds_keeps_foreground', _fg == '#00ff00', _fg)
 _s = shadow_layer()
 chk('ds_keeps_opacity', _s is not None and round(_s['opacity']) == 50, _s and _s['opacity'])
 # The shadow's left edge is at x = 60 + 8. 4px left of it is mostly clear;
