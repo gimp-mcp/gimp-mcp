@@ -24,6 +24,11 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   reported.
 
 ### Fixed
+- A command that was still waiting for an earlier one to finish no longer runs after its
+  caller has given up on it (#164). When the MCP server stopped waiting
+  (`GIMP_MCP_TIMEOUT`), the queued command still ran once GIMP was free, so retrying it
+  applied the change twice. The plug-in now drops a waiting request whose client has closed
+  the connection. A command that has already started still finishes.
 - `desaturate` on a grayscale layer succeeds and leaves it as it is, and on an indexed image
   it is an error that says to convert the image to RGB first (#162). Both failed with
   `gimp-drawable-desaturate failed (execution-error)`, after marking the image as changed.

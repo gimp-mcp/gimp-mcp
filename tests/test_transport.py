@@ -21,7 +21,10 @@ The client handler read until the whole buffer parsed as JSON, so:
   printed by other threads ("Connected to client: ...") ended up in a
   command's results, and a command that raised left sys.stdout swapped;
 - "disable_auto_disconnect" set a flag for every client, and the handler
-  still served one request per connection.
+  still served one request per connection;
+- (#164) a request that waited for another command still ran after its
+  client had given up and closed the connection, so a retry applied the
+  change twice.
 
 Runs a real server (accept thread + client threads) on a free localhost port,
 with gi.repository stubbed so the plug-in imports without GIMP. Requests use
@@ -366,6 +369,56 @@ def test_server(mod, port):
           and after == [{"status": "success", "results": ["False\n"]}], (replies, after))
 
 
+def globals_value(port, name):
+    replies = exchange(port, cmds(f"print(globals().get({name!r}, False))"))
+    return replies[0]["results"][0].strip() if replies else replies
+
+
+def test_waiting_requests(server, port):
+    """A request that waits for another command is dropped if its client leaves (#164)."""
+    # Holding command_lock stands in for a long command that is running.
+    with server.command_lock:
+        s = socket.create_connection(("127.0.0.1", port), timeout=5)
+        s.sendall(cmds("ABANDONED = True") + b"\n")
+        time.sleep(0.3)  # the handler now waits for the lock
+        s.close()        # the caller times out and gives up
+        time.sleep(0.2)
+    time.sleep(0.3)
+    check("a waiting request whose client closed the connection doesn't run",
+          globals_value(port, "ABANDONED") == "False", globals_value(port, "ABANDONED"))
+
+    result = {}
+    with server.command_lock:
+        waiter = threading.Thread(target=lambda: result.update(r=exchange(
+            port, cmds("print('waited')") + b"\n", timeout=5)))
+        waiter.start()
+        time.sleep(0.3)
+    waiter.join(5)
+    check("a waiting request whose client stays runs once the lock is free",
+          result.get("r") == [{"status": "success", "results": ["waited\n"]}], result.get("r"))
+
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        with server.command_lock:
+            s.sendall(b"disable_auto_disconnect\n" + cmds("print('first')") + b"\n"
+                      + cmds("print('second')") + b"\n")
+            time.sleep(0.3)
+        replies = read_replies(s, 3)
+    check("requests queued on an open keep-alive connection all run",
+          [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]], replies)
+
+    # A request that doesn't wait runs even if its client closes right away.
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(cmds("FIRE_AND_FORGET = True") + b"\n")
+    value = None
+    for _ in range(20):
+        value = globals_value(port, "FIRE_AND_FORGET")
+        if value == "True":
+            break
+        time.sleep(0.1)
+    check("a request that doesn't wait still runs after its client closes", value == "True",
+          value)
+
+
 def test_stdout_none(mod):
     """Under pythonw (GIMP on Windows) sys.stdout is None: the server must keep working."""
     real = sys.stdout
@@ -403,6 +456,7 @@ def main():
     server.execute_command = execute
     try:
         test_server(mod, port)
+        test_waiting_requests(server, port)
     finally:
         stop_server(server, thread)
 

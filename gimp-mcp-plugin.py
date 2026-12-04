@@ -992,8 +992,11 @@ class MCPPlugin(Gimp.PlugIn):
                     response = {"status": "success",
                                 "results": {"running": True, "port": self.port}}
                 else:
-                    with self.command_lock:
-                        response = self.execute_command(request)
+                    response = self._run_when_free(client, request)
+                    if response is None:
+                        print("[MCP] Dropped a request that waited for another command: "
+                              "its client closed the connection meanwhile")
+                        break
                 self._reply(client, response)
         except OSError as e:
             print(f"[MCP] Client connection error: {e}")
@@ -1007,6 +1010,40 @@ class MCPPlugin(Gimp.PlugIn):
                 client.close()
             except OSError:
                 pass
+
+    def _run_when_free(self, client, request):
+        """Run a request once no other command is running, and return its reply.
+
+        A request that had to wait for another command is not run, and None is
+        returned, if its client closed the connection while it waited (#164):
+        a caller that timed out has given up on it, and retrying would apply
+        the change twice. A client that only shut down its sending side looks
+        the same, so it gets no reply in that case either.
+        """
+        waited = not self.command_lock.acquire(blocking=False)
+        if waited:
+            self.command_lock.acquire()
+        try:
+            if waited and self._client_closed(client):
+                return None
+            return self.execute_command(request)
+        finally:
+            self.command_lock.release()
+
+    @classmethod
+    def _client_closed(cls, client):
+        """True if the client has closed its end of the connection, without blocking.
+
+        Bytes still waiting to be read (a next request) mean it is open.
+        """
+        if not cls._readable(client):
+            return False
+        try:
+            return client.recv(1, socket.MSG_PEEK) == b""
+        except (BlockingIOError, socket.timeout):
+            return False
+        except OSError:  # reset by the client
+            return True
 
     @staticmethod
     def _discard_input(client, seconds=2.0):
