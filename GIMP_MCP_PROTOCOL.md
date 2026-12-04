@@ -488,10 +488,9 @@ gimp_info = get_gimp_info()
   able to retry without the change being applied twice. Requests sent together on one
   connection are checked only when one has to wait for another connection's command, not
   while they wait for each other, so a client that may give up should send one request per
-  connection, as the MCP server does. Closing only the
-  sending side (`shutdown(SHUT_WR)`) looks the same to the plug-in, so a client that does it
-  gets no reply to a request that had to wait; keep the connection open until the reply
-  arrives.
+  connection, as the MCP server does. Closing only the sending side (`shutdown(SHUT_WR)`)
+  looks the same to the plug-in, so a client that does it gets no reply to a request that
+  had to wait; keep the connection open until the reply arrives.
 - **Errors**: a line that isn't JSON or UTF-8, a JSON value that isn't an object, other
   text after the object on its line (if it arrives together with the object; a complete
   object is run as soon as it has arrived), or a request left unfinished for 30 s or by

@@ -134,8 +134,9 @@ The MCP server waits up to 300 seconds for GIMP to finish each command. For heav
 client config, the same way as `GIMP_MCP_PORT` above, e.g. `"GIMP_MCP_TIMEOUT": "900"`.
 `check_server` reports the timeout in effect. When a command times out, GIMP may still be
 running it, so check the image before retrying. A command that was still waiting for an
-earlier one to finish is dropped instead, and never runs. Your MCP client may have its own tool
-timeout (in Claude Code, `MCP_TOOL_TIMEOUT`, in milliseconds); raise it too if it's shorter.
+earlier one to finish is dropped instead, and never runs. Your MCP client may have its own
+tool timeout (in Claude Code, `MCP_TOOL_TIMEOUT`, in milliseconds); raise it too if it's
+shorter.
 
 ### 3. Configure Your MCP Client
 
