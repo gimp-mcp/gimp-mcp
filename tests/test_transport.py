@@ -478,10 +478,14 @@ def _test_waiting_requests(lock, port):
     # check, could take the lock first and make this one wait.
     ran = threading.Event()
     sys.modules[__name__].FIRE_AND_FORGET_RAN = ran
+    before = lock.releases
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
         s.sendall(cmds(f"import sys; sys.modules[{__name__!r}].FIRE_AND_FORGET_RAN.set()")
                   + b"\n")
     check("a request that doesn't wait still runs after its client closes", ran.wait(5))
+    # The event is set inside the command: wait for its handler to release
+    # the lock before the caller puts the real one back.
+    lock.wait_releases(before + 1)
 
 
 def test_stdout_none(mod):

@@ -1026,9 +1026,10 @@ class MCPPlugin(Gimp.PlugIn):
         reply in that case either.
         """
         arrived = b""
-        waited = not self.command_lock.acquire(blocking=False)
+        lock = self.command_lock  # release the lock that was acquired
+        waited = not lock.acquire(blocking=False)
         if waited:
-            self.command_lock.acquire()
+            lock.acquire()
         try:
             if waited:
                 arrived, closed = self._read_waiting(client)
@@ -1036,7 +1037,7 @@ class MCPPlugin(Gimp.PlugIn):
                     return None, b""
             return self.execute_command(request), arrived
         finally:
-            self.command_lock.release()
+            lock.release()
 
     @classmethod
     def _read_waiting(cls, client, limit=1 << 20):
