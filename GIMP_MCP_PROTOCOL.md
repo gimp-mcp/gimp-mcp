@@ -486,8 +486,9 @@ gimp_info = get_gimp_info()
   running waits for it. If the client has closed the connection by the time the request's
   turn comes, the request is dropped and never runs: a caller that gave up waiting must be
   able to retry without the change being applied twice. Requests sent together on one
-  connection run in turn whether or not the client is still there, so a client that may
-  give up should send one request per connection, as the MCP server does. Closing only the
+  connection are checked only when one has to wait for another connection's command, not
+  while they wait for each other, so a client that may give up should send one request per
+  connection, as the MCP server does. Closing only the
   sending side (`shutdown(SHUT_WR)`) looks the same to the plug-in, so a client that does it
   gets no reply to a request that had to wait; keep the connection open until the reply
   arrives.

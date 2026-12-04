@@ -915,6 +915,8 @@ class MCPPlugin(Gimp.PlugIn):
         it or stays idle for CLIENT_IDLE_TIMEOUT seconds. Each reply is one
         JSON object followed by a newline. Something that isn't a request gets
         an error reply and closes the connection, so nothing after it runs.
+        A request that waits for another connection's command is dropped if
+        the client closes the connection meanwhile (see _run_when_free).
         """
         # A bytearray: adding a read to bytes would copy the whole buffer.
         buf = bytearray()

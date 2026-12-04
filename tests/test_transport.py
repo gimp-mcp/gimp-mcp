@@ -374,51 +374,104 @@ def globals_value(port, name):
     return replies[0]["results"][0].strip() if replies else replies
 
 
+class WatchedLock:
+    """command_lock for the tests: tells when a request starts waiting for it,
+    and counts releases, so a test can tell when a waiting request is done."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._done = threading.Condition()
+        self.waiting = threading.Event()
+        self.releases = 0
+
+    def acquire(self, blocking=True, timeout=-1):
+        got = self._lock.acquire(blocking, timeout)
+        if not got and not blocking:  # _run_when_free now waits for it
+            self.waiting.set()
+        return got
+
+    def release(self):
+        self._lock.release()
+        with self._done:
+            self.releases += 1
+            self._done.notify_all()
+
+    def wait_releases(self, count, timeout=5):
+        with self._done:
+            return self._done.wait_for(lambda: self.releases >= count, timeout)
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self, *exc):
+        self.release()
+
+
 def test_waiting_requests(server, port):
     """A request that waits for another command is dropped if its client leaves (#164)."""
-    # Holding command_lock stands in for a long command that is running.
-    with server.command_lock:
-        s = socket.create_connection(("127.0.0.1", port), timeout=5)
-        s.sendall(cmds("ABANDONED = True") + b"\n")
-        time.sleep(0.3)  # the handler now waits for the lock
-        s.close()        # the caller times out and gives up
-        time.sleep(0.2)
-    time.sleep(0.3)
+    real_lock = server.command_lock
+    server.command_lock = lock = WatchedLock()
+    try:
+        _test_waiting_requests(lock, port)
+    finally:
+        server.command_lock = real_lock
+
+
+def _test_waiting_requests(lock, port):
+    # Holding the lock stands in for a long command that is running.
+    def abandon(*chunks):
+        """Send a request in chunks while the lock is held, then close; wait
+        until its handler has had the lock. Returns whether it waited."""
+        lock.waiting.clear()
+        before = lock.releases
+        with lock:
+            s = socket.create_connection(("127.0.0.1", port), timeout=5)
+            s.sendall(chunks[0])
+            waited = lock.waiting.wait(5)
+            for chunk in chunks[1:]:
+                s.sendall(chunk)
+            s.close()        # the caller times out and gives up
+            time.sleep(0.1)  # for the close to reach the server
+        # One release is ours, the other the handler's.
+        return waited and lock.wait_releases(before + 2)
+
+    waited = abandon(cmds("ABANDONED = True") + b"\n")
+    value = globals_value(port, "ABANDONED")
     check("a waiting request whose client closed the connection doesn't run",
-          globals_value(port, "ABANDONED") == "False", globals_value(port, "ABANDONED"))
+          waited and value == "False", (waited, value))
 
     # The request's newline, sent on its own, is still unread when the client
     # closes: a peek at the connection would see it and miss the close.
-    with server.command_lock:
-        s = socket.create_connection(("127.0.0.1", port), timeout=5)
-        s.sendall(cmds("ABANDONED_NEWLINE = True"))
-        time.sleep(0.3)
-        s.sendall(b"\n")
-        s.close()
-        time.sleep(0.2)
-    time.sleep(0.3)
+    waited = abandon(cmds("ABANDONED_NEWLINE = True"), b"\n")
+    value = globals_value(port, "ABANDONED_NEWLINE")
     check("... nor does one whose client sent more before closing",
-          globals_value(port, "ABANDONED_NEWLINE") == "False",
-          globals_value(port, "ABANDONED_NEWLINE"))
+          waited and value == "False", (waited, value))
 
     result = {}
-    with server.command_lock:
+    lock.waiting.clear()
+    with lock:
         waiter = threading.Thread(target=lambda: result.update(r=exchange(
             port, cmds("print('waited')") + b"\n", timeout=5)))
         waiter.start()
-        time.sleep(0.3)
+        waited = lock.waiting.wait(5)
     waiter.join(5)
     check("a waiting request whose client stays runs once the lock is free",
-          result.get("r") == [{"status": "success", "results": ["waited\n"]}], result.get("r"))
+          waited and result.get("r") == [{"status": "success", "results": ["waited\n"]}],
+          (waited, result.get("r")))
 
+    # The second request arrives while the first waits: the handler reads it
+    # then, and must keep it for after the first.
+    lock.waiting.clear()
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        with server.command_lock:
-            s.sendall(b"disable_auto_disconnect\n" + cmds("print('first')") + b"\n"
-                      + cmds("print('second')") + b"\n")
-            time.sleep(0.3)
+        with lock:
+            s.sendall(b"disable_auto_disconnect\n" + cmds("print('first')") + b"\n")
+            waited = lock.waiting.wait(5)
+            s.sendall(cmds("print('second')") + b"\n")
+            time.sleep(0.1)  # for it to arrive
         replies = read_replies(s, 3)
-    check("requests queued on an open keep-alive connection all run",
-          [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]], replies)
+    check("a request sent while the one before it waits runs after it",
+          waited and [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]],
+          (waited, replies))
 
     # A request that doesn't wait runs even if its client closes right away.
     # The command sets an event in this process: a second command, sent to
