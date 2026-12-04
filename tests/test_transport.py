@@ -387,6 +387,20 @@ def test_waiting_requests(server, port):
     check("a waiting request whose client closed the connection doesn't run",
           globals_value(port, "ABANDONED") == "False", globals_value(port, "ABANDONED"))
 
+    # The request's newline, sent on its own, is still unread when the client
+    # closes: a peek at the connection would see it and miss the close.
+    with server.command_lock:
+        s = socket.create_connection(("127.0.0.1", port), timeout=5)
+        s.sendall(cmds("ABANDONED_NEWLINE = True"))
+        time.sleep(0.3)
+        s.sendall(b"\n")
+        s.close()
+        time.sleep(0.2)
+    time.sleep(0.3)
+    check("... nor does one whose client sent more before closing",
+          globals_value(port, "ABANDONED_NEWLINE") == "False",
+          globals_value(port, "ABANDONED_NEWLINE"))
+
     result = {}
     with server.command_lock:
         waiter = threading.Thread(target=lambda: result.update(r=exchange(
@@ -407,16 +421,14 @@ def test_waiting_requests(server, port):
           [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]], replies)
 
     # A request that doesn't wait runs even if its client closes right away.
+    # The command sets an event in this process: a second command, sent to
+    # check, could take the lock first and make this one wait.
+    ran = threading.Event()
+    sys.modules[__name__].FIRE_AND_FORGET_RAN = ran
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        s.sendall(cmds("FIRE_AND_FORGET = True") + b"\n")
-    value = None
-    for _ in range(20):
-        value = globals_value(port, "FIRE_AND_FORGET")
-        if value == "True":
-            break
-        time.sleep(0.1)
-    check("a request that doesn't wait still runs after its client closes", value == "True",
-          value)
+        s.sendall(cmds(f"import sys; sys.modules[{__name__!r}].FIRE_AND_FORGET_RAN.set()")
+                  + b"\n")
+    check("a request that doesn't wait still runs after its client closes", ran.wait(5))
 
 
 def test_stdout_none(mod):

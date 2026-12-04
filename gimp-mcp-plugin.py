@@ -992,11 +992,12 @@ class MCPPlugin(Gimp.PlugIn):
                     response = {"status": "success",
                                 "results": {"running": True, "port": self.port}}
                 else:
-                    response = self._run_when_free(client, request)
+                    response, arrived = self._run_when_free(client, request)
                     if response is None:
                         print("[MCP] Dropped a request that waited for another command: "
                               "its client closed the connection meanwhile")
                         break
+                    buf += arrived
                 self._reply(client, response)
         except OSError as e:
             print(f"[MCP] Client connection error: {e}")
@@ -1012,38 +1013,50 @@ class MCPPlugin(Gimp.PlugIn):
                 pass
 
     def _run_when_free(self, client, request):
-        """Run a request once no other command is running, and return its reply.
+        """Run a request once no other command is running.
 
-        A request that had to wait for another command is not run, and None is
-        returned, if its client closed the connection while it waited (#164):
-        a caller that timed out has given up on it, and retrying would apply
-        the change twice. A client that only shut down its sending side looks
-        the same, so it gets no reply in that case either.
+        Returns its reply and the bytes the client sent while it waited, which
+        the caller keeps for the next request. A request that had to wait for
+        another command is not run, and its reply is None, if its client closed
+        the connection while it waited (#164): a caller that timed out has
+        given up on it, and retrying would apply the change twice. A client
+        that only shut down its sending side looks the same, so it gets no
+        reply in that case either.
         """
+        arrived = b""
         waited = not self.command_lock.acquire(blocking=False)
         if waited:
             self.command_lock.acquire()
         try:
-            if waited and self._client_closed(client):
-                return None
-            return self.execute_command(request)
+            if waited:
+                arrived, closed = self._read_waiting(client)
+                if closed:
+                    return None, b""
+            return self.execute_command(request), arrived
         finally:
             self.command_lock.release()
 
     @classmethod
-    def _client_closed(cls, client):
-        """True if the client has closed its end of the connection, without blocking.
+    def _read_waiting(cls, client, limit=1 << 20):
+        """Read what the client has already sent, without blocking.
 
-        Bytes still waiting to be read (a next request) mean it is open.
+        Returns the bytes and whether the client has closed its end. Reading
+        them, not just peeking, finds an end of stream that comes after them
+        (a request's newline sent on its own, then the close). Stops after
+        `limit` bytes, counting the client as open.
         """
-        if not cls._readable(client):
-            return False
-        try:
-            return client.recv(1, socket.MSG_PEEK) == b""
-        except (BlockingIOError, socket.timeout):
-            return False
-        except OSError:  # reset by the client
-            return True
+        data = bytearray()
+        while len(data) < limit and cls._readable(client):
+            try:
+                chunk = client.recv(65536)
+            except (BlockingIOError, socket.timeout):
+                break
+            except OSError:  # reset by the client
+                return bytes(data), True
+            if not chunk:
+                return bytes(data), True
+            data += chunk
+        return bytes(data), False
 
     @staticmethod
     def _discard_input(client, seconds=2.0):
