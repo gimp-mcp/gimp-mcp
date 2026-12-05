@@ -462,8 +462,9 @@ def _test_waiting_requests(server, lock, port):
 
     # The second request arrives while the first waits: the handler reads it
     # then, and must keep it for after the first. The handler is made to wait
-    # until it has arrived, and the check needs it among the bytes read then:
-    # read later, as an ordinary request, it would pass without testing that.
+    # until it has arrived, and the check needs (the start of) it among the
+    # bytes read then: read later, as an ordinary request, it would pass
+    # without testing that.
     second = cmds("print('second')") + b"\n"
     read = []
 
@@ -487,7 +488,7 @@ def _test_waiting_requests(server, lock, port):
     finally:
         del server._read_waiting
     check("a request sent while the one before it waits runs after it",
-          waited and read == [second]
+          waited and len(read) == 1 and read[0] and second.startswith(read[0])
           and [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]],
           (waited, read, replies))
 
