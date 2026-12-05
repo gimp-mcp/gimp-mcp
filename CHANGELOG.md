@@ -28,7 +28,10 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   caller has given up on it (#164). When the MCP server stopped waiting
   (`GIMP_MCP_TIMEOUT`), the queued command still ran once GIMP was free, so retrying it
   applied the change twice. The plug-in now drops a waiting request whose client has closed
-  the connection. A command that has already started still finishes.
+  the connection. A command that has already started still finishes. This also drops a
+  **Tools > MCP > Restart** that waits more than 30 s for a running command (it said "no
+  reply", then restarted anyway), and a waiting request from a client that doesn't stay for
+  the reply: one that closes the connection, or only its sending side, as `nc -N` does.
 - `desaturate` on a grayscale layer succeeds and leaves it as it is, and on an indexed image
   it is an error that says to convert the image to RGB first (#162). Both failed with
   `gimp-drawable-desaturate failed (execution-error)`, after marking the image as changed.
