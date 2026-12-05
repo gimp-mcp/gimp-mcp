@@ -420,28 +420,33 @@ def test_waiting_requests(server, port):
 
 def _test_waiting_requests(server, lock, port):
     # Holding the lock stands in for a long command that is running.
-    def read_until_closed(client):
-        """_read_waiting, called again until it sees the close (for 5 s at
-        most): the close may not have reached the server when the lock is
-        released."""
-        data = b""
-        deadline = time.monotonic() + 5
-        while True:
-            more, closed = type(server)._read_waiting(client)
-            data += more
-            left = deadline - time.monotonic()
-            if closed or left <= 0:
-                return data, closed
-            with selectors.DefaultSelector() as sel:
-                sel.register(client, selectors.EVENT_READ)
-                sel.select(left)
+    def read_waiting_until(done, log=None):
+        """A _read_waiting for the handler that is called again, for 5 s at
+        most, until the client's close or done(bytes read): what it waits for
+        may not have reached the server when the lock is released. Appends
+        what it read to log."""
+        def read_waiting(client):
+            data = b""
+            deadline = time.monotonic() + 5
+            while True:
+                more, closed = type(server)._read_waiting(client)
+                data += more
+                left = deadline - time.monotonic()
+                if closed or done(data) or left <= 0:
+                    if log is not None:
+                        log.append(data)
+                    return data, closed
+                with selectors.DefaultSelector() as sel:
+                    sel.register(client, selectors.EVENT_READ)
+                    sel.select(left)
+        return read_waiting
 
     def abandon(*chunks):
         """Send a request in chunks while the lock is held, then close; wait
         until its handler has had the lock. Returns whether it waited."""
         lock.waiting.clear()
         before = lock.releases
-        server._read_waiting = read_until_closed
+        server._read_waiting = read_waiting_until(lambda data: False)
         try:
             with lock:
                 s = socket.create_connection(("127.0.0.1", port), timeout=5)
@@ -480,23 +485,14 @@ def _test_waiting_requests(server, lock, port):
           (waited, result.get("r")))
 
     # The second request arrives while the first waits: the handler reads it
-    # then, and must keep it for after the first. The handler is made to wait
-    # until it has arrived, and the check needs (the start of) it among the
-    # bytes read then: read later, as an ordinary request, it would pass
-    # without testing that.
+    # then, and must keep it for after the first. The handler waits for (the
+    # start of) it to arrive, after the first one's newline if that came
+    # late, and the check needs it among the bytes read then: read later, as
+    # an ordinary request, it would pass without testing that.
     second = cmds("print('second')") + b"\n"
     read = []
-
-    def read_waiting(client):
-        with selectors.DefaultSelector() as sel:
-            sel.register(client, selectors.EVENT_READ)
-            sel.select(5)
-        data, closed = type(server)._read_waiting(client)
-        read.append(data)
-        return data, closed
-
     lock.waiting.clear()
-    server._read_waiting = read_waiting
+    server._read_waiting = read_waiting_until(lambda data: data.strip(), read)
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
             with lock:
@@ -507,7 +503,8 @@ def _test_waiting_requests(server, lock, port):
     finally:
         del server._read_waiting
     check("a request sent while the one before it waits runs after it",
-          waited and len(read) == 1 and read[0] and second.startswith(read[0])
+          waited and len(read) == 1 and read[0].strip()
+          and second.startswith(read[0].lstrip())
           and [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]],
           (waited, read, replies))
 
