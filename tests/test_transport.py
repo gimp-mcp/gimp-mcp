@@ -35,6 +35,7 @@ Run with: uv run tests/test_transport.py. Exits 0 on pass, 1 on fail.
 import io
 import json
 import os
+import selectors
 import socket
 import sys
 import threading
@@ -412,12 +413,12 @@ def test_waiting_requests(server, port):
     real_lock = server.command_lock
     server.command_lock = lock = WatchedLock()
     try:
-        _test_waiting_requests(lock, port)
+        _test_waiting_requests(server, lock, port)
     finally:
         server.command_lock = real_lock
 
 
-def _test_waiting_requests(lock, port):
+def _test_waiting_requests(server, lock, port):
     # Holding the lock stands in for a long command that is running.
     def abandon(*chunks):
         """Send a request in chunks while the lock is held, then close; wait
@@ -460,18 +461,35 @@ def _test_waiting_requests(lock, port):
           (waited, result.get("r")))
 
     # The second request arrives while the first waits: the handler reads it
-    # then, and must keep it for after the first.
+    # then, and must keep it for after the first. The handler is made to wait
+    # until it has arrived, and the check needs it among the bytes read then:
+    # read later, as an ordinary request, it would pass without testing that.
+    second = cmds("print('second')") + b"\n"
+    read = []
+
+    def read_waiting(client):
+        with selectors.DefaultSelector() as sel:
+            sel.register(client, selectors.EVENT_READ)
+            sel.select(5)
+        data, closed = type(server)._read_waiting(client)
+        read.append(data)
+        return data, closed
+
     lock.waiting.clear()
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        with lock:
-            s.sendall(b"disable_auto_disconnect\n" + cmds("print('first')") + b"\n")
-            waited = lock.waiting.wait(5)
-            s.sendall(cmds("print('second')") + b"\n")
-            time.sleep(0.1)  # for it to arrive
-        replies = read_replies(s, 3)
+    server._read_waiting = read_waiting
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            with lock:
+                s.sendall(b"disable_auto_disconnect\n" + cmds("print('first')") + b"\n")
+                waited = lock.waiting.wait(5)
+                s.sendall(second)
+            replies = read_replies(s, 3)
+    finally:
+        del server._read_waiting
     check("a request sent while the one before it waits runs after it",
-          waited and [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]],
-          (waited, replies))
+          waited and read == [second]
+          and [r.get("results") for r in replies] == ["OK", ["first\n"], ["second\n"]],
+          (waited, read, replies))
 
     # A request that doesn't wait runs even if its client closes right away.
     # The command sets an event in this process: a second command, sent to

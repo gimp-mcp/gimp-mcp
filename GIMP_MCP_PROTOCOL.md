@@ -485,8 +485,8 @@ gimp_info = get_gimp_info()
 - **One command at a time**: a request that arrives while another connection's command is
   running waits for it. If the client has closed the connection by the time the request's
   turn comes, the request is dropped and never runs: a caller that gave up waiting must be
-  able to retry without the change being applied twice. (A client that sends more than
-  1 MiB while its request waits may have it run anyway.) Requests sent together on one
+  able to retry without the change being applied twice. (A client that sends 1 MiB or
+  more while its request waits may have it run anyway.) Requests sent together on one
   connection are checked only when one has to wait for another connection's command, not
   while they wait for each other, so a client that may give up should send one request per
   connection, as the MCP server does. Closing only the sending side (`shutdown(SHUT_WR)`)
