@@ -189,7 +189,7 @@ agent = Agent('openai:gpt-4o', mcp_servers=[server])
 
 GIMP runs one command at a time, in the order they're sent. While it works, the MCP server
 stays responsive, so your client can cancel a call. The cancel returns at once. A command
-the MCP server hasn't started by the time the cancel reaches it (still waiting its turn
+the MCP server hasn't started by the time it acts on the cancel (still waiting its turn
 behind your earlier calls) never runs. One it has already started may still run, even if it
 hasn't reached GIMP yet, and one GIMP has already started is finished in the background.
 Check the image before retrying a cancelled edit, or it may be applied twice.
