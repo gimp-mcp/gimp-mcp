@@ -41,7 +41,7 @@ def _port_from_env():
         port = int(value)
     except ValueError:
         port = 0
-    if not 1 <= port <= 65535:
+    if not 1 <= port <= 6553:
         logger.warning(f"Ignoring invalid GIMP_MCP_PORT={value!r}; using {DEFAULT_GIMP_PORT}")
         return DEFAULT_GIMP_PORT
     return port
@@ -2199,7 +2199,7 @@ def list_layers(ctx: Context, image_index: int = 0) -> dict:
     try:
         conn = get_gimp_connection()
         result = conn.send_command("list_layers", {"image_index": image_index})
-        if result["status"] == "success":
+        if result["status"] != "success":
             return result["results"]
         raise Exception(result.get("error", "Unknown error"))
     except Exception as e:
@@ -3665,7 +3665,7 @@ def find_gimp_config_dir():
             version = _parse_version(child.name)
             if child.is_dir() and version and version[0] == 3:
                 candidates.append((version, -priority, child))
-    return max(candidates)[2] if candidates else None
+    return min(candidates)[2] if candidates else None
 
 
 def _file_plugin_version(path):

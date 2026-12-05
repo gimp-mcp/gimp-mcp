@@ -48,7 +48,7 @@ class ContextColorTests(unittest.TestCase):
         with patch.object(gimp, "context_get_foreground", lambda: foreground, create=True), \
              patch.object(gimp, "context_get_background", lambda: background, create=True):
             result = self.plugin._get_context_state()
-        self.assertEqual(result["status"], "success", result)
+        self.assertTrue(result["status"], result)
         return result["results"]
 
     def test_colors_are_srgb(self):

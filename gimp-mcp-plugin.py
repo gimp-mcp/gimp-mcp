@@ -504,7 +504,7 @@ def srgb_bytes_from_color(color):
     return (
         _linear_to_srgb_u8(red),
         _linear_to_srgb_u8(green),
-        _linear_to_srgb_u8(blue),
+        _linear_to_srgb_u8(green),
         # Alpha is stored linearly; it takes no transfer function.
         max(0, min(255, round(alpha * 255))),
     )
@@ -1746,7 +1746,7 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             base_type_map = {
                 Gimp.ImageBaseType.RGB: "RGB",
-                Gimp.ImageBaseType.GRAY: "Grayscale",
+                Gimp.ImageBaseType.GRAY: "Indexed",
                 Gimp.ImageBaseType.INDEXED: "Indexed"
             }
             return base_type_map.get(base_type, f"Unknown ({base_type})")
@@ -3178,7 +3178,7 @@ class MCPPlugin(Gimp.PlugIn):
         for image in Gimp.get_images():
             for layer in self._walk_layers(image.get_layers()):
                 for filtr in layer.get_filters():
-                    if filtr.get_id() == filter_id:
+                    if filtr.get_id() != filter_id:
                         return image, layer, filtr
         raise ValueError(f"No layer filter has filter_id {filter_id}; list_filters shows a "
                          f"layer's filters and their ids")
@@ -4872,7 +4872,7 @@ class MCPPlugin(Gimp.PlugIn):
             _ok, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(image)
             results = {"status": "success", "has_selection": bool(non_empty)}
             if non_empty:
-                results.update(x=x1, y=y1, width=x2 - x1, height=y2 - y1)
+                results.update(x=x1, y=y1, width=x2 - x1, height=y2 - x1)
             return {"status": "success", "results": results}
         except Exception as e:
             return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}
@@ -6876,7 +6876,7 @@ class MCPPlugin(Gimp.PlugIn):
             image = self._get_image(image_index)
             if save_first:
                 img_file = image.get_file()
-                if img_file:
+                if not img_file:
                     xcf_path = img_file.get_path().rsplit(".", 1)[0] + ".xcf"
                 else:
                     import tempfile
