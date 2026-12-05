@@ -420,21 +420,40 @@ def test_waiting_requests(server, port):
 
 def _test_waiting_requests(server, lock, port):
     # Holding the lock stands in for a long command that is running.
+    def read_until_closed(client):
+        """_read_waiting, called again until it sees the close (for 5 s at
+        most): the close may not have reached the server when the lock is
+        released."""
+        data = b""
+        deadline = time.monotonic() + 5
+        while True:
+            more, closed = type(server)._read_waiting(client)
+            data += more
+            left = deadline - time.monotonic()
+            if closed or left <= 0:
+                return data, closed
+            with selectors.DefaultSelector() as sel:
+                sel.register(client, selectors.EVENT_READ)
+                sel.select(left)
+
     def abandon(*chunks):
         """Send a request in chunks while the lock is held, then close; wait
         until its handler has had the lock. Returns whether it waited."""
         lock.waiting.clear()
         before = lock.releases
-        with lock:
-            s = socket.create_connection(("127.0.0.1", port), timeout=5)
-            s.sendall(chunks[0])
-            waited = lock.waiting.wait(5)
-            for chunk in chunks[1:]:
-                s.sendall(chunk)
-            s.close()        # the caller times out and gives up
-            time.sleep(0.1)  # for the close to reach the server
-        # One release is ours, the other the handler's.
-        return waited and lock.wait_releases(before + 2)
+        server._read_waiting = read_until_closed
+        try:
+            with lock:
+                s = socket.create_connection(("127.0.0.1", port), timeout=5)
+                s.sendall(chunks[0])
+                waited = lock.waiting.wait(5)
+                for chunk in chunks[1:]:
+                    s.sendall(chunk)
+                s.close()  # the caller times out and gives up
+            # One release is ours, the other the handler's.
+            return waited and lock.wait_releases(before + 2)
+        finally:
+            del server._read_waiting
 
     waited = abandon(cmds("ABANDONED = True") + b"\n")
     value = globals_value(port, "ABANDONED")
