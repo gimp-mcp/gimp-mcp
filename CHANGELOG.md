@@ -26,6 +26,11 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   The `rgba`, `color_object`, `rgba_error` and `colors_error` keys are gone: a color GIMP
   can't read is now `{"error": ..., "description": ...}`, and the other color is still
   reported.
+- `get_gimp_info` reports `context.foreground_color` and `context.background_color` in the
+  same sRGB format as `get_context_state` (`color_hex`, `color_rgb`, `alpha`), without the
+  `description`. They were the Python repr of GIMP's color object (`<Gegl.Color object at
+  0x...>`), not a color, and `"unavailable"` when GIMP couldn't give one; a color GIMP
+  can't read is now `{"error": ...}`.
 
 ### Fixed
 - `gradient_fill` on a layer moved away from the image's corner places the gradient at the

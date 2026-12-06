@@ -2014,17 +2014,10 @@ class MCPPlugin(Gimp.PlugIn):
                 context_info = {}
                 
                 # Try to get current context information
-                try:
-                    fg_color = Gimp.context_get_foreground()
-                    context_info["foreground_color"] = str(fg_color) if fg_color else None
-                except Exception:
-                    context_info["foreground_color"] = "unavailable"
-                
-                try:
-                    bg_color = Gimp.context_get_background()
-                    context_info["background_color"] = str(bg_color) if bg_color else None
-                except Exception:
-                    context_info["background_color"] = "unavailable"
+                # The same sRGB colors as get_context_state: str() of a
+                # Gegl.Color is only its Python repr.
+                context_info["foreground_color"] = self._context_color(Gimp.context_get_foreground)
+                context_info["background_color"] = self._context_color(Gimp.context_get_background)
                 
                 try:
                     brush_size = Gimp.context_get_brush_size()
@@ -2115,6 +2108,22 @@ class MCPPlugin(Gimp.PlugIn):
                 "traceback": traceback.format_exc()
             }
 
+    @staticmethod
+    def _context_color(getter):
+        """A context color (getter: Gimp.context_get_foreground or _background) as sRGB,
+        like get_pixel_color (#85): color_hex, color_rgb (0-255) and alpha (0-255), or
+        {"error": ...}. Gegl.Color.get_rgba() gives linear-light values, which read as
+        much darker colors (#808080 -> 0.216 per channel)."""
+        try:
+            red, green, blue, alpha = srgb_bytes_from_color(getter())
+        except Exception as color_err:
+            return {"error": str(color_err)}
+        return {
+            "color_hex": f"#{red:02x}{green:02x}{blue:02x}",
+            "color_rgb": [red, green, blue],
+            "alpha": alpha,
+        }
+
     def _get_context_state(self):
         """Get current GIMP context state (colors, brush, tool settings)."""
         try:
@@ -2122,23 +2131,11 @@ class MCPPlugin(Gimp.PlugIn):
 
             context_state = {}
 
-            # Foreground and background colors, as sRGB like get_pixel_color
-            # (#85): Gegl.Color.get_rgba() gives linear-light values, which
-            # read as much darker colors (#808080 -> 0.216 per channel).
             for key, getter, description in (
                 ("foreground_color", Gimp.context_get_foreground, "Current foreground color"),
                 ("background_color", Gimp.context_get_background, "Current background color"),
             ):
-                try:
-                    red, green, blue, alpha = srgb_bytes_from_color(getter())
-                    context_state[key] = {
-                        "color_hex": f"#{red:02x}{green:02x}{blue:02x}",
-                        "color_rgb": [red, green, blue],
-                        "alpha": alpha,
-                        "description": description,
-                    }
-                except Exception as color_err:
-                    context_state[key] = {"error": str(color_err), "description": description}
+                context_state[key] = {**self._context_color(getter), "description": description}
 
             # Get brush information
             try:

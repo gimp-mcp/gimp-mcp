@@ -431,8 +431,8 @@ gimp_info = get_gimp_info()
     ]
   },
   "context": {
-    "foreground_color": "rgba(0,0,0,1)",
-    "background_color": "rgba(255,255,255,1)",
+    "foreground_color": {"color_hex": "#000000", "color_rgb": [0, 0, 0], "alpha": 255},
+    "background_color": {"color_hex": "#ffffff", "color_rgb": [255, 255, 255], "alpha": 255},
     "brush_size": 20.0
   },
   "capabilities": {

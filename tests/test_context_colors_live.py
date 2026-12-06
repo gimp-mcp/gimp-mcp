@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Live test: get_context_state reports the colors set_colors set, as sRGB (#85).
+"""Live test: get_context_state and get_gimp_info report the colors set_colors set,
+as sRGB (#85).
 
 It used to return GIMP's linear-light floats, so a foreground of #808080 read
-back as about 0.216 per channel. Sets known hex colors with set_colors and
-checks that get_context_state returns exactly them, then restores the user's
+back as about 0.216 per channel, and get_gimp_info returned the Gegl.Color's
+Python repr. Sets known hex colors with set_colors and checks that both tools
+return exactly them, then restores the user's
 colors (the Gegl.Color objects, so colors finer than 8 bits are kept).
 
 Requires the GIMP MCP plugin running on localhost:9877 (GIMP_MCP_PORT
@@ -59,8 +61,10 @@ def py(*lines):
         sys.exit(1)
 
 
-def colors():
-    state = cmd('get_context_state')
+def colors(tool):
+    state = cmd(tool)
+    if tool == 'get_gimp_info':
+        state = state['context']
     return state['foreground_color'], state['background_color']
 
 
@@ -70,11 +74,12 @@ def main():
     try:
         for want_fg, want_bg in PAIRS:
             cmd('set_colors', {'foreground': want_fg, 'background': want_bg})
-            fg, bg = colors()
-            for name, want, got in (('foreground', want_fg, fg), ('background', want_bg, bg)):
-                rgb = [int(want[i:i + 2], 16) for i in (1, 3, 5)]
-                if (got.get('color_hex'), got.get('color_rgb'), got.get('alpha')) != (want, rgb, 255):
-                    failures.append(f"{name} {want}: got {got}")
+            for tool in ('get_context_state', 'get_gimp_info'):
+                fg, bg = colors(tool)
+                for name, want, got in (('foreground', want_fg, fg), ('background', want_bg, bg)):
+                    rgb = [int(want[i:i + 2], 16) for i in (1, 3, 5)]
+                    if (got.get('color_hex'), got.get('color_rgb'), got.get('alpha')) != (want, rgb, 255):
+                        failures.append(f"{tool} {name} {want}: got {got}")
     finally:
         py("Gimp.context_set_foreground(_ctx85_saved[0])",
            "Gimp.context_set_background(_ctx85_saved[1])",
@@ -83,7 +88,7 @@ def main():
         print(f"FAIL: {f}", file=sys.stderr)
     if failures:
         return 1
-    print(f"PASS: {len(PAIRS) * 2} colors read back exactly")
+    print(f"PASS: {len(PAIRS) * 2} colors read back exactly by both tools")
     return 0
 
 
