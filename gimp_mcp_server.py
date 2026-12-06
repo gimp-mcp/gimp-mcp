@@ -511,7 +511,9 @@ def get_image_bitmap(ctx: Context, max_width: int | None = None, max_height: int
     The bitmap is the visible composite (hidden and 0%-opacity layers are left out,
     blend modes and layer filters apply), as GIMP displays it: a visible channel,
     including Quick Mask, tints it. An image with nothing visible returns an
-    error. The user's selection and clipboard are not changed.
+    error, as does one whose visible layers all lie outside the canvas, unless the
+    layer or a group above it has a visible filter (a drop shadow can reach the
+    canvas from outside it). The user's selection and clipboard are not changed.
 
     Examples:
     - Full image at full res: get_image_bitmap()
@@ -661,7 +663,9 @@ def get_state_snapshot(
     - RGBA PNG of the visible composite (hidden and 0%-opacity layers are left out,
       blend modes and layer filters apply), as GIMP displays it: a visible channel,
       including Quick Mask, tints it. An image with nothing visible returns an
-      error. The user's selection and clipboard are not changed.
+      error, as does one whose visible layers all lie outside the canvas, unless the
+      layer or a group above it has a visible filter (a drop shadow can reach the
+      canvas from outside it). The user's selection and clipboard are not changed.
 
     Typical agent workflow:
         1. open_image / new_canvas

@@ -20,6 +20,10 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   code (#166). The selection edges were soft, and `select_*`'s own `feather` was applied
   on top of it. The same tools also select with antialias on, so a setting left off no
   longer leaves jagged ellipse edges.
+- `get_image_bitmap` and `get_state_snapshot` return an error, not a fully transparent
+  image with success, when every visible layer lies entirely outside the canvas (#141),
+  also inside a group whose box spans the canvas. A layer or group with a visible filter
+  still counts, as a drop shadow can reach the canvas from outside it.
 
 ## [0.10.0] - 2026-12-06
 

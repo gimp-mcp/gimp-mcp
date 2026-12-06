@@ -1418,20 +1418,37 @@ class MCPPlugin(Gimp.PlugIn):
 
             # With nothing visible the snapshot would be blank (or, with every layer
             # hidden, show a hidden layer's pixels), so report an error instead. A layer
-            # counts only if it is visible with opacity above 0; a group counts only
-            # when it does and contains such a layer
-            def has_visible(items):
+            # counts only if it is visible with opacity above 0 and touches the canvas;
+            # a group counts only when it does and contains such a layer. The test is
+            # on the layers, not on a group's box, which can span the canvas while
+            # every child lies outside it (#141). A visible filter, such as a drop
+            # shadow, can draw a layer's or group's pixels onto the canvas from
+            # outside it, so below one, position doesn't matter
+            def on_canvas(item):
+                _, x, y = item.get_offsets()
+                return (x < orig_img_width and y < orig_img_height and
+                        x + item.get_width() > 0 and y + item.get_height() > 0)
+
+            def has_filter(item):
+                return any(f.get_visible() for f in item.get_filters())
+
+            def has_visible(items, anywhere=False):
                 for item in items:
                     if not item.get_visible() or item.get_opacity() <= 0:
                         continue
-                    if not item.is_group() or has_visible(item.get_children()):
+                    if item.is_group():
+                        if has_visible(item.get_children(), anywhere or has_filter(item)):
+                            return True
+                    # The position first: get_filters() is a call into GIMP
+                    elif anywhere or on_canvas(item) or has_filter(item):
                         return True
                 return False
 
             if not has_visible(original_image.get_layers()):
                 return {
                     "status": "error",
-                    "error": "No visible layers in the image (all layers are hidden or at 0% opacity, or the image has no layers)"
+                    "error": "No visible layers in the image (all layers are hidden, at 0% opacity "
+                             "or outside the canvas, or the image has no layers)"
                 }
 
             # Validate region before creating any temporary image

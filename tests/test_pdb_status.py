@@ -105,6 +105,19 @@ class FakeLayer:
     def get_opacity(self):
         return 100.0
 
+    # Covering the top-left corner of the 100x100 canvas, with no filters
+    def get_offsets(self):
+        return (True, 0, 0)
+
+    def get_width(self):
+        return 10
+
+    def get_height(self):
+        return 10
+
+    def get_filters(self):
+        return []
+
     def is_group(self):
         return False
 
@@ -981,15 +994,37 @@ def main():
               None if r["status"] == "error" and needle in r["error"] and not TEMP_IMAGES
               else f"got {r}, temporary images {len(TEMP_IMAGES)}")
 
+    class Filter:
+        def __init__(self, visible=True):
+            self.visible = visible
+
+        def get_visible(self):
+            return self.visible
+
     class Layer(FakeLayer):
-        def __init__(self, visible=True, opacity=100.0, children=None):
+        # at is the layer's offsets on the 100x100 canvas and size its width and height
+        def __init__(self, visible=True, opacity=100.0, children=None, at=(0, 0), filters=(),
+                     size=(10, 10)):
             self.visible, self.opacity, self.children = visible, opacity, children
+            self.at, self.filters, self.size = at, list(filters), size
 
         def get_visible(self):
             return self.visible
 
         def get_opacity(self):
             return self.opacity
+
+        def get_offsets(self):
+            return (True, *self.at)
+
+        def get_filters(self):
+            return self.filters
+
+        def get_width(self):
+            return self.size[0]
+
+        def get_height(self):
+            return self.size[1]
 
         def is_group(self):
             return self.children is not None
@@ -1002,7 +1037,23 @@ def main():
                          ("only a 0%-opacity layer", [Layer(opacity=0.0)]),
                          ("an opaque layer inside a 0%-opacity group", [Layer(opacity=0.0, children=[Layer()])]),
                          ("an opaque layer inside a hidden group", [Layer(visible=False, children=[Layer()])]),
-                         ("an empty group", [Layer(children=[])])):
+                         ("an empty group", [Layer(children=[])]),
+                         # #141: layers entirely outside the canvas, touching only its edge
+                         ("a layer beyond the bottom-right corner", [Layer(at=(100, 100))]),
+                         ("a layer beyond the right edge", [Layer(at=(100, 0))]),
+                         ("a layer just left of the canvas", [Layer(at=(-10, 0))]),
+                         ("a layer just above the canvas", [Layer(at=(0, -10))]),
+                         ("a layer just below the canvas", [Layer(at=(0, 100))]),
+                         # Width and height are not mixed up: 5 wide, 20 high, ending at x=-10
+                         ("a tall layer left of the canvas", [Layer(at=(-15, 0), size=(5, 20))]),
+                         ("a hidden layer on the canvas and a visible one outside it",
+                          [Layer(visible=False), Layer(at=(200, 0))]),
+                         # The group's box spans the canvas, but no child touches it
+                         ("a group whose children are left and right of the canvas",
+                          [Layer(at=(-10, 0), size=(120, 10),
+                                 children=[Layer(at=(-10, 0)), Layer(at=(100, 0))])]),
+                         ("a layer outside the canvas with only a hidden filter",
+                          [Layer(at=(-15, 0), filters=[Filter(visible=False)])])):
         OPEN_IMAGE.get_layers = lambda layers=layers: layers
         TEMP_IMAGES.clear()
         r = plugin._get_current_image_bitmap({})
@@ -1013,7 +1064,20 @@ def main():
 
     for name, layers in (("a visible layer inside a visible group", [Layer(children=[Layer()])]),
                          ("a visible layer inside nested groups", [Layer(children=[Layer(children=[Layer()])])]),
-                         ("a hidden layer above a visible one", [Layer(visible=False), Layer()])):
+                         ("a hidden layer above a visible one", [Layer(visible=False), Layer()]),
+                         ("a layer partly over the top-left corner", [Layer(at=(-9, -9))]),
+                         ("a layer partly over the bottom-right corner", [Layer(at=(99, 99))]),
+                         ("a wide layer partly over the left edge", [Layer(at=(-15, 0), size=(20, 5))]),
+                         ("a layer outside the canvas above one on it", [Layer(at=(200, 0)), Layer()]),
+                         ("a group with one child on the canvas",
+                          [Layer(children=[Layer(at=(-50, 0)), Layer(at=(50, 50))])]),
+                         # A drop shadow can reach the canvas from outside it
+                         ("a layer outside the canvas with a visible filter",
+                          [Layer(at=(-15, 0), filters=[Filter(visible=False), Filter()])]),
+                         # A group's box is its children's, here outside the canvas too
+                         ("a layer outside the canvas inside a group with a visible filter",
+                          [Layer(at=(-15, 0), filters=[Filter()],
+                                 children=[Layer(at=(-15, 0), children=[Layer(at=(-15, 0))])])])):
         OPEN_IMAGE.get_layers = lambda layers=layers: layers
         TEMP_IMAGES.clear()
         scenario(png_export)
@@ -1022,6 +1086,21 @@ def main():
               None if r["status"] == "success" and len(TEMP_IMAGES) == 1
               else f"got {r.get('error', r['status'])}, temporary images {len(TEMP_IMAGES)}")
     del OPEN_IMAGE.get_layers
+
+    # On a 100x50 canvas, so its width and height are not mixed up either
+    OPEN_IMAGE.get_height = lambda: 50
+    for name, layers, renders in (("a layer just below the canvas", [Layer(at=(0, 50))], False),
+                                  ("a layer near the right edge", [Layer(at=(85, 0))], True)):
+        OPEN_IMAGE.get_layers = lambda layers=layers: layers
+        TEMP_IMAGES.clear()
+        scenario(png_export)
+        r = plugin._get_current_image_bitmap({})
+        check(f"bitmap preview of a 100x50 image with {name} "
+              f"{'renders' if renders else 'reports an error'}",
+              None if (r["status"] == "success") == renders
+              and (renders or "No visible layers" in r["error"])
+              else f"got {r.get('error', r['status'])}")
+    del OPEN_IMAGE.get_layers, OPEN_IMAGE.get_height
 
     # When file-png-export fails (and Gimp.file_save, missing here), the last
     # fallback, gimp-file-save, must not run interactively: that is its
