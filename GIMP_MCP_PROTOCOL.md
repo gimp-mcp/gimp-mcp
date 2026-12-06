@@ -13,8 +13,9 @@ Returns the current open image as an MCP-compliant Image object in PNG format.
 - **Format**: PNG
 - **MCP Compliant**: Yes - returns proper ImageContent structure
 
-#### `get_image_metadata()` 
-Returns comprehensive metadata about the current open image without transferring bitmap data.
+#### `get_image_metadata(image_index=0)` 
+Returns comprehensive metadata about an open image without transferring bitmap data.
+- **Parameters**: `image_index` picks the image, as in the other tools (default 0, the most recent)
 - **Returns**: Dictionary containing detailed image information
 - **Performance**: Much faster than `get_image_bitmap()` - no image export required
 - **Use case**: Perfect for analysis, decision making, and information gathering

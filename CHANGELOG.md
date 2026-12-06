@@ -14,6 +14,10 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 
 ## [Unreleased]
 
+### Added
+- `get_image_metadata` takes `image_index`, like the other tools (#163). It always
+  described image 0, the most recently opened one.
+
 ### Changed
 - `get_context_state` reports the foreground and background colors as sRGB, in the same
   format as `get_pixel_color`: `color_hex` (`"#rrggbb"`), `color_rgb` (0-255) and `alpha`
@@ -24,6 +28,11 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   reported.
 
 ### Fixed
+- `gradient_fill` on a layer moved away from the image's corner places the gradient at the
+  image coordinates it was given (#145). The points were read relative to the layer, so the
+  gradient was shifted by the layer's offset.
+- `close_image` reports why a window it opened could not be closed (#145). It used to stop
+  tracking the window first, then said the image had a window the plugin didn't open.
 - A command that was still waiting for an earlier one to finish no longer runs after its
   caller has given up on it (#164). When the MCP server stopped waiting
   (`GIMP_MCP_TIMEOUT`), the queued command still ran once GIMP was free, so retrying it

@@ -6,8 +6,7 @@ value array whose first value is a Gimp.PDBStatusType. The plug-in's
 _run_pdb() must turn a non-SUCCESS status into an exception, and
 _lookup_pdb() must raise for a missing procedure, so handlers return
 {"status": "error"} instead of a false success. Call sites that have a real
-alternative for a missing procedure (_blur's GEGL filter, _save_xcf's
-Gimp.file_overwrite) must still use it. Direct libgimp calls (edit_fill,
+alternative for a missing procedure (_blur's GEGL filter) must still use it. Direct libgimp calls (edit_fill,
 image.crop, ...) return False instead of raising, and handlers must report
 that as an error too (#115).
 
@@ -41,7 +40,7 @@ EXECUTION_ERROR = Status("execution-error")
 PDB_PROCS = {}
 CALLS = []  # (what, detail) records of side effects, cleared per scenario
 CONFIG = {}  # properties set on the most recently created procedure config
-# What direct libgimp calls (edit_fill, image.crop, file_overwrite, ...) return.
+# What direct libgimp calls (edit_fill, image.crop, ...) return.
 # libgimp returns False instead of raising when GIMP rejects the call (#115).
 DIRECT_OK = {"value": True}
 # What image.flatten() / merge_visible_layers() return: a layer, or None when
@@ -542,11 +541,6 @@ def install_gi_stub():
         def displays_flush():
             pass
 
-        @staticmethod
-        def file_overwrite(run_mode, image, gio_file):
-            CALLS.append(("file_overwrite", gio_file))
-            return DIRECT_OK["value"]
-
     Gimp.PDBStatusType.SUCCESS = SUCCESS
     Gimp.PDBStatusType.EXECUTION_ERROR = EXECUTION_ERROR
 
@@ -766,9 +760,10 @@ def main():
 
     scenario({})
     r = plugin._save_xcf({"file_path": "/tmp/x.xcf"})
-    check("save_xcf falls back to Gimp.file_overwrite when gimp-xcf-save is missing",
-          None if r["status"] == "success" and ("file_overwrite", "/tmp/x.xcf") in CALLS
-          else f"got {r}, calls {CALLS}")
+    # GIMP 3.2 has no Gimp.file_overwrite to fall back to (#163).
+    check("save_xcf reports an error when gimp-xcf-save is missing",
+          None if r["status"] == "error" and "'gimp-xcf-save' not found" in r["error"]
+          else f"got {r}")
 
     scenario({"gimp-xcf-save": (SUCCESS, None)})
     r = plugin._save_xcf({"file_path": "/tmp/x.xcf"})
@@ -782,14 +777,8 @@ def main():
     check("save_xcf reports an error when gimp-xcf-save fails",
           None if r["status"] == "error" and "Permission denied" in r["error"] else f"got {r}")
 
-    scenario({})
-    DIRECT_OK["value"] = False
-    FakePDB.last_error = "Error saving 'x.xcf': Permission denied"
-    r = plugin._save_xcf({"file_path": "/tmp/x.xcf"})
-    check("save_xcf reports an error when Gimp.file_overwrite returns False",
-          None if r["status"] == "error" and "Permission denied" in r["error"] else f"got {r}")
-
     # Direct libgimp calls that return False must not report success (#115).
+    DIRECT_OK["value"] = False
     FakePDB.last_error = "Item 'Background' (2) cannot be modified because its contents are locked"
     for handler, params in (("_fill_rectangle", {"width": 10, "height": 10}),
                             ("_fill_ellipse", {"width": 10, "height": 10})):

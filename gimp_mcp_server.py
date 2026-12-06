@@ -561,10 +561,13 @@ def get_image_bitmap(ctx: Context, max_width: int | None = None, max_height: int
 
 
 @gimp_tool()
-def get_image_metadata(ctx: Context) -> dict:
-    """Get metadata about the current open image in GIMP without the bitmap data.
-    
-    Returns detailed information about the currently active image including:
+def get_image_metadata(ctx: Context, image_index: int = 0) -> dict:
+    """Get metadata about an open image in GIMP without the bitmap data.
+
+    Parameters:
+    - image_index: Which open image to describe (default: 0 = most recent)
+
+    Returns detailed information about the image including:
     - Image dimensions (width, height)
     - Color mode and base type
     - Number of layers and channels
@@ -582,7 +585,7 @@ def get_image_metadata(ctx: Context) -> dict:
         logger.info("Requesting current image metadata from GIMP...")
         
         conn = get_gimp_connection()
-        result = conn.send_command("get_image_metadata")
+        result = conn.send_command("get_image_metadata", {"image_index": image_index})
         if result["status"] == "success":
             return result["results"]
         else:
@@ -2520,8 +2523,9 @@ def gradient_fill(
     Parameters:
     - color1: Start color (default "black")
     - color2: End color (default "white")
-    - x1, y1: Gradient start point (default top-left 0,0)
-    - x2, y2: Gradient end point (defaults to bottom-right of image)
+    - x1, y1: Gradient start point in image coordinates, also on a layer moved
+      away from the image's corner (default top-left 0,0)
+    - x2, y2: Gradient end point in image coordinates (defaults to bottom-right of image)
     - gradient_type: "linear" (default) or "radial"
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)

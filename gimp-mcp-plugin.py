@@ -1110,7 +1110,7 @@ class MCPPlugin(Gimp.PlugIn):
                 params = j.get("params", {})
                 return self._get_current_image_bitmap(params)
             elif "type" in j and j["type"] == "get_image_metadata":
-                return self._get_current_image_metadata()
+                return self._get_current_image_metadata(j.get("params", {}))
             elif "type" in j and j["type"] == "get_gimp_info":
                 return self._get_gimp_info()
             elif "type" in j and j["type"] == "get_context_state":
@@ -1630,21 +1630,12 @@ class MCPPlugin(Gimp.PlugIn):
                 "traceback": traceback.format_exc()
             }
 
-    def _get_current_image_metadata(self):
-        """Get comprehensive metadata about the current image without bitmap data."""
+    def _get_current_image_metadata(self, params=None):
+        """Get comprehensive metadata about an image without bitmap data."""
         try:
             print("Getting current image metadata...")
-            
-            # Get the current images
-            images = Gimp.get_images()
-            if not images:
-                return {
-                    "status": "error",
-                    "error": "No images are currently open in GIMP"
-                }
-            
-            # Use the first image (most recently active)
-            image = images[0]
+            params = params or {}
+            image = self._get_image(params.get("image_index", 0))
             
             # Basic image properties
             width = image.get_width()
@@ -2400,6 +2391,10 @@ class MCPPlugin(Gimp.PlugIn):
         """
         if Gimp.Display.name() is None:
             return False
+        # Forget windows that were closed by hand, so they don't pile up (#145).
+        for image_id, old in list(self._displays.items()):
+            if not old.is_valid():
+                del self._displays[image_id]
         display = Gimp.Display.new(image)
         self._displays[image.get_id()] = display
         # The display exists at this point; a failed refresh must not make the
@@ -3776,18 +3771,13 @@ class MCPPlugin(Gimp.PlugIn):
             file_path = params.get("file_path", "")
             image = self._get_image(image_index)
             gio_file = Gio.File.new_for_path(file_path)
-            pdb = Gimp.get_pdb()
-            proc = pdb.lookup_procedure("gimp-xcf-save")
-            if proc:
-                cfg = proc.create_config()
-                # Its run-mode defaults to interactive, like gimp-file-save's.
-                cfg.set_property("run-mode", Gimp.RunMode.NONINTERACTIVE)
-                cfg.set_property("image", image)
-                cfg.set_property("file", gio_file)
-                self._run_pdb(proc, cfg)
-            else:
-                self._check_ok(Gimp.file_overwrite(Gimp.RunMode.NONINTERACTIVE, image, gio_file),
-                               "Saving the image")
+            proc = self._lookup_pdb("gimp-xcf-save")
+            cfg = proc.create_config()
+            # Its run-mode defaults to interactive, like gimp-file-save's.
+            cfg.set_property("run-mode", Gimp.RunMode.NONINTERACTIVE)
+            cfg.set_property("image", image)
+            cfg.set_property("file", gio_file)
+            self._run_pdb(proc, cfg)
             return {"status": "success", "results": {"status": "success", "file_path": file_path}}
         except Exception as e:
             return {"status": "error", "error": str(e), "traceback": traceback.format_exc()}
@@ -5617,6 +5607,11 @@ class MCPPlugin(Gimp.PlugIn):
             # clears GIMP's redo history, even if nothing is painted.
             fg = self._color(color1)
             bg = self._color(color2)
+            # The points are image coordinates, but edit_gradient_fill takes
+            # them relative to the layer (#145).
+            _ok, off_x, off_y = drawable.get_offsets()
+            x1, x2 = x1 - off_x, x2 - off_x
+            y1, y2 = y1 - off_y, y2 - off_y
             image.undo_group_start()
             self._push_paint_context()
             try:
@@ -6946,12 +6941,17 @@ class MCPPlugin(Gimp.PlugIn):
             # Deleting an image's last display deletes the image too, so the
             # image is only deleted here if it is still valid afterwards;
             # deleting it again would make GIMP log an "invalid ID" error.
-            display = self._displays.pop(image.get_id(), None)
+            # The window stays tracked until it is gone, so a failed delete()
+            # is reported as such and a retry can still close it (#145).
+            image_id = image.get_id()
+            display = self._displays.get(image_id)
             if display is not None and display.is_valid():
                 try:
                     display.delete()
                 except Exception as e:
-                    print(f"[MCP] close_image: deleting the display failed: {e}")
+                    return {"status": "error", "error": f"Could not close the image's window: {e}",
+                            "traceback": traceback.format_exc()}
+            self._displays.pop(image_id, None)
             if image.is_valid():
                 image.delete()
             Gimp.displays_flush()
