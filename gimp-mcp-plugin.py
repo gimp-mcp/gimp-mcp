@@ -6930,7 +6930,8 @@ class MCPPlugin(Gimp.PlugIn):
                 # leave the image marked as changed.
                 return {"status": "error",
                         "error": f"INDEXED needs an 8-bit non-linear image; this one is "
-                                 f"{image.get_precision().value_nick!r}. Convert it first "
+                                 f"{self._precision_to_string(image.get_precision())}. "
+                                 "Convert it first "
                                  f"(call_api: image.convert_precision("
                                  f"Gimp.Precision.U8_NON_LINEAR))."}
             for layer in no_alpha:

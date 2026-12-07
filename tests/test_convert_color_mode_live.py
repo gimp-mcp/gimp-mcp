@@ -124,7 +124,7 @@ def main():
         py("_ccm_img.convert_precision(Gimp.Precision.U16_NON_LINEAR)", "_ccm_img.clean_all()")
         r = convert('INDEXED', num_colors=4)
         check(r.get('status') == 'error' and '8-bit non-linear' in r.get('error', '')
-              and 'u16-non-linear' in r.get('error', ''),
+              and 'U16_NON_LINEAR' in r.get('error', ''),
               "INDEXED on a 16-bit image did not explain the refusal", r)
         check(base_type() == 'rgb', "the refused conversion changed the image", base_type())
         check(py("print(_ccm_img.is_dirty())") == "False",
