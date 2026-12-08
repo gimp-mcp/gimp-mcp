@@ -19,6 +19,10 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   to `x`, `y` (#122). It used to report success with the text at (0, 0). The extra
   `gimp-text-layer-set-color` call is gone: the text already takes the foreground color
   `add_text` sets.
+- When `add_text` or `apply_drop_shadow` fails and removes the layer it added, the layers
+  that were selected before are selected again. GIMP selected another layer instead, so a
+  later call without `layer_name` could change a layer the caller never chose. A successful
+  `apply_drop_shadow` also selects those layers again, not the new shadow layer.
 - `get_image_metadata` reports `precision` by its GIMP 3 name (`U8_NON_LINEAR`, not
   `u8-gamma`), and knows the `*_PERCEPTUAL` precisions, which used to come out as
   `precision-<number>` (#163). `convert_color_mode`'s error for an image that isn't 8-bit

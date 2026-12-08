@@ -29,7 +29,16 @@ class DropShadowSelectionTests(unittest.TestCase):
         self.shadow.is_valid.return_value = True
         self.layer.copy.return_value = self.shadow
         self.image.get_item_position.return_value = 0
-        self.image.insert_layer.return_value = True
+        # GIMP selects an inserted layer, and another one when it's removed.
+        self.other = Mock(get_id=Mock(return_value=4))
+        self.layer.get_id.return_value = 3
+        self.selected = [self.layer]
+        self.image.get_selected_layers.side_effect = lambda: self.selected
+        self.image.get_selected_channels.return_value = []
+        self.image.get_selected_paths.return_value = []
+        self.image.insert_layer.side_effect = lambda *a: setattr(self, "selected", [self.shadow]) or True
+        self.image.remove_layer.side_effect = lambda *a: setattr(self, "selected", [self.other])
+        self.image.set_selected_layers.side_effect = lambda layers: setattr(self, "selected", layers) or True
         self.plugin._get_image = Mock(return_value=self.image)
         self.plugin._resolve_layer = Mock(return_value=self.layer)
         self.plugin._color = Mock()
@@ -85,6 +94,21 @@ class DropShadowSelectionTests(unittest.TestCase):
         self.assertEqual(result["status"], "error", result)
         self.image.remove_layer.assert_called_once_with(self.shadow)
         self.assert_restored_with_replace()
+
+    def test_failed_shadow_selects_the_source_layer_again(self):
+        # Else a later call without layer_name edits the layer GIMP picked.
+        self.plugin._build_drop_shadow = Mock(side_effect=RuntimeError("boom"))
+        result = self.run_shadow(selected=False)
+        self.assertEqual(result["status"], "error", result)
+        self.assertIn("boom", result["error"])
+        self.image.set_selected_layers.assert_called_once_with([self.layer])
+        self.assertEqual(self.selected, [self.layer])
+
+    def test_successful_shadow_selects_the_source_layer_again(self):
+        result = self.run_shadow(selected=False)
+        self.assertEqual(result["status"], "success", result)
+        self.image.set_selected_layers.assert_called_once_with([self.layer])
+        self.assertEqual(self.selected, [self.layer])
 
     def test_no_selection_is_left_alone(self):
         result = self.run_shadow(selected=False)

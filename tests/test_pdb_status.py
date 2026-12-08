@@ -331,6 +331,12 @@ class FakeImage:
     def get_selected_layers(self):
         return [FakeLayer()]
 
+    def get_selected_channels(self):
+        return []
+
+    def get_selected_paths(self):
+        return []
+
     def get_layers(self):
         return [FakeLayer()]
 

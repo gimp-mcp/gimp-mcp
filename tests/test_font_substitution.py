@@ -102,6 +102,15 @@ class FakeImage:
     def get_layers(self):
         return list(self.layers)
 
+    def get_selected_layers(self):
+        return []
+
+    def get_selected_channels(self):
+        return []
+
+    def get_selected_paths(self):
+        return []
+
     def insert_layer(self, layer, parent, position):
         self.layers.insert(position, layer)
         return True

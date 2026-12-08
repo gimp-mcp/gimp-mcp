@@ -5744,6 +5744,11 @@ class MCPPlugin(Gimp.PlugIn):
         if tl is None:
             return None
 
+        # Inserting selects the new layer, and removing it selects another
+        # one, so a failure below must select these again: else a later call
+        # without layer_name edits a layer the caller never chose.
+        selected = (image.get_selected_layers(), image.get_selected_channels(),
+                    image.get_selected_paths())
         try:
             image.insert_layer(tl, None, 0)
         except Exception:
@@ -5756,8 +5761,10 @@ class MCPPlugin(Gimp.PlugIn):
         try:
             self._check_ok(tl.set_offsets(x, y), "Positioning the text layer")
         except Exception:
+            # Best effort: the original error is the one to report.
             try:
                 image.remove_layer(tl)
+                self._reselect_items(image, *selected)
             except Exception:
                 pass
             raise
@@ -6133,6 +6140,12 @@ class MCPPlugin(Gimp.PlugIn):
                 # position is an index within that group.
                 parent  = drawable.get_parent()
                 src_pos = image.get_item_position(drawable)
+                # Inserting the shadow selects it, and removing it on failure
+                # selects another layer. Select these again either way, so a
+                # later call without layer_name edits the source, not the
+                # shadow.
+                selected = (image.get_selected_layers(), image.get_selected_channels(),
+                            image.get_selected_paths())
                 shadow_layer = drawable.copy()
                 try:
                     self._check_ok(image.insert_layer(shadow_layer, parent, src_pos + 1),
@@ -6170,7 +6183,13 @@ class MCPPlugin(Gimp.PlugIn):
                     # must not leave a half-made shadow layer behind.
                     if shadow_layer.is_valid():
                         image.remove_layer(shadow_layer)
+                        # Best effort: the original error is the one to report.
+                        try:
+                            self._reselect_items(image, *selected)
+                        except Exception:
+                            pass
                     raise
+                self._reselect_items(image, *selected)
             finally:
                 image.undo_group_end()
             Gimp.displays_flush()

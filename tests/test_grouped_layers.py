@@ -125,6 +125,9 @@ class GroupedLayersTests(unittest.TestCase):
         self.image.reset_mock()
         self.image.get_item_position.return_value = 1
         self.image.insert_layer.return_value = inserted
+        for getter in (self.image.get_selected_layers, self.image.get_selected_channels,
+                       self.image.get_selected_paths):
+            getter.return_value = []
         source = self.by_name[name]
         source.is_group = Mock(return_value=False)
         shadow = Mock()
