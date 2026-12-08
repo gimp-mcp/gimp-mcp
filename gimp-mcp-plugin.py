@@ -3217,7 +3217,13 @@ class MCPPlugin(Gimp.PlugIn):
                     or MCPPlugin._enum_class(pspec) is not None}
             return settings
         finally:
-            copy.delete()
+            # Filters first: GIMP leaks two GeglBuffers for each filter still
+            # on a copy that is deleted without ever being in the image.
+            try:
+                for fresh in copy.get_filters():
+                    fresh.delete()
+            finally:
+                copy.delete()
 
     def _filter_info(self, filtr, settings):
         """A live filter as list_filters reports it; settings from _current_settings()."""

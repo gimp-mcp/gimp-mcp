@@ -15,6 +15,9 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 ## [Unreleased]
 
 ### Fixed
+- `add_filter`, `edit_filter` and `list_filters` no longer leak memory in GIMP (#145). Each
+  call leaked two GeglBuffers per filter on the layer (about 5 MB per 30 calls on a
+  2000×2000 layer), and GIMP printed "GeglBuffers leaked" when it quit.
 - `gradient_fill` resets the gradient's blend color space too, so a value left in the context by an
   earlier `call_api` call no longer changes the fill (#145).
 - `add_text`, `new_canvas` and `describe_filter` check whether GIMP accepted the new layer (#208).
