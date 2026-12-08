@@ -3189,19 +3189,44 @@ class MCPPlugin(Gimp.PlugIn):
         libgimp reads a filter's config from GIMP once per plug-in process and
         then keeps it: a change made since in GIMP, or by another plug-in, is
         missing from filter.get_config(), and update() would send the old
-        values back. A copy of the layer (never added to the image) gets new
-        filters, whose configs are read fresh.
+        values back. A copy of the layer gets new filters, whose configs are
+        read fresh.
+
+        The copy goes into a scratch image with undo off, deleted at the end.
+        Deleted outside any image, a copy leaks two GeglBuffers in GIMP for
+        each filter on it or on a layer inside it, and deleting its filters
+        first would add undo steps to the layer's image and mark it dirty.
         """
         filters = layer.get_filters()
         if not filters:
             return {}
-        copy = layer.copy()
+        unread = f"Could not read the filters of {layer.get_name()!r}"
+        image = layer.get_image()
+        base = image.get_base_type()
+        if base == Gimp.ImageBaseType.INDEXED:
+            # A group's copy is RGB, and an indexed image refuses it.
+            base = Gimp.ImageBaseType.RGB
+        scratch = Gimp.Image.new_with_precision(image.get_width(), image.get_height(),
+                                                base, image.get_precision())
+        if scratch is None:
+            raise RuntimeError(unread)
         try:
+            scratch.undo_disable()
+            profile = image.get_color_profile()
+            if profile is not None:
+                # The same profile, so the copy's pixels aren't converted.
+                scratch.set_color_profile(profile)
+            copy = Gimp.Layer.new_from_drawable(layer, scratch)
+            if copy is None:
+                raise RuntimeError(unread)
+            if not scratch.insert_layer(copy, None, 0):
+                copy.delete()
+                raise RuntimeError(unread)
             copies = copy.get_filters()
             if len(copies) != len(filters):
-                raise RuntimeError(f"Could not read the filters of {layer.get_name()!r}")
+                raise RuntimeError(unread)
             # Filters and copies are paired by position: a change to the stack in
-            # GIMP between get_filters() and copy() would pair them wrongly.
+            # GIMP between get_filters() and the copy would pair them wrongly.
             if [f.get_id() for f in layer.get_filters()] != [f.get_id() for f in filters]:
                 raise RuntimeError(f"The filters of {layer.get_name()!r} changed while they "
                                    f"were read; try again")
@@ -3217,13 +3242,7 @@ class MCPPlugin(Gimp.PlugIn):
                     or MCPPlugin._enum_class(pspec) is not None}
             return settings
         finally:
-            # Filters first: GIMP leaks two GeglBuffers for each filter still
-            # on a copy that is deleted without ever being in the image.
-            try:
-                for fresh in copy.get_filters():
-                    fresh.delete()
-            finally:
-                copy.delete()
+            scratch.delete()
 
     def _filter_info(self, filtr, settings):
         """A live filter as list_filters reports it; settings from _current_settings()."""

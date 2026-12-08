@@ -562,7 +562,7 @@ def install_gi_stub():
             NORMAL = 28
 
         class ImageBaseType:
-            RGB = 0
+            RGB, GRAY, INDEXED = range(3)
 
         @staticmethod
         def displays_flush():

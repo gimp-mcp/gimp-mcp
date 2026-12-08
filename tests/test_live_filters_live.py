@@ -13,6 +13,8 @@ Checks that:
 - bad operations, properties, values and blend modes are errors that change nothing;
 - GIMP enum properties take names and colors take the tools' color formats;
 - locked layers refuse filters, groups take them but can't be merged into;
+- list_filters leaves the image clean and adds no image, also for a group whose
+  child has a filter and for a group in an indexed image;
 - gimp:colorize keeps hue/saturation/lightness and its color in step;
 - grow_layer enlarges a layer (adding alpha, so the new area is transparent), leaves
   it alone when the add fails, refuses text layers, active layer masks and locked
@@ -314,6 +316,36 @@ def main():
         err(cmd('merge_filters', {'layer_name': 'grp'}), "layer group",
             "merge_filters on a group")
         print("PASS: locked layers refuse filters; groups take them but can't be merged into")
+
+        # Reading filters leaves the image alone (#145 item 4): the layer copy they
+        # are read from goes into a scratch image, not this image's undo history.
+        ok(cmd('add_filter', {'layer_name': 'inner', 'operation': 'gegl:gaussian-blur'}),
+           "add_filter in a group")
+        py("_lf_img.clean_all()", "_lf_count = len(Gimp.get_images())")
+        for layer in ('red', 'grp', 'inner'):
+            check(filters(layer), f"list_filters {layer} found no filters")
+        check(py("print(_lf_img.is_dirty(), len(Gimp.get_images()) - _lf_count)")
+              == "False 0", "list_filters marked the image dirty or left an image behind")
+        # A group's copy is RGB, which an indexed image would refuse.
+        py("_lf_idx = Gimp.Image.new(20, 20, Gimp.ImageBaseType.INDEXED)",
+           "_lf_ig = Gimp.GroupLayer.new(_lf_idx, 'igrp')",
+           "_lf_idx.insert_layer(_lf_ig, None, 0)",
+           "_lf_idx.insert_layer(Gimp.Layer.new(_lf_idx, 'i', 20, 20, "
+           "Gimp.ImageType.INDEXEDA_IMAGE, 100, Gimp.LayerMode.NORMAL), _lf_ig, 0)",
+           "_lf_if = Gimp.DrawableFilter.new(_lf_ig, 'gegl:gaussian-blur', 'b')",
+           "_lf_if.update()", "_lf_ig.append_filter(_lf_if)",
+           "_lf_idx.clean_all()", "_lf_count = len(Gimp.get_images())")
+        try:
+            idx = int(py("print(next(i for i, im in enumerate(Gimp.get_images()) "
+                         "if im.get_id() == _lf_idx.get_id()))"))
+            r = send({'type': 'list_filters', 'params': {'image_index': idx, 'layer_name': 'igrp'}})
+            check(ok(r, "list_filters on a group in an indexed image")['filters'],
+                  "list_filters on a group in an indexed image found no filters")
+            check(py("print(_lf_idx.is_dirty(), len(Gimp.get_images()) - _lf_count)")
+                  == "False 0", "list_filters marked an indexed image dirty")
+        finally:
+            py("_lf_idx.delete()")
+        print("PASS: list_filters leaves the image clean, also for groups and indexed images")
 
         # grow_layer enlarges a layer, but not a text layer or a locked position.
         py("_lf_small = _lf_layer('small', None, 20, 20)", "_lf_small.set_offsets(30, 25)")

@@ -203,12 +203,23 @@ class LiveFilterTests(unittest.TestCase):
             call.image.undo_group_end(),
         ])
 
+    def scratch_copy(self, copy):
+        """Have _current_settings copy the layer as copy; return the scratch image."""
+        scratch = Mock()
+        for target, name, value in (
+                (self.module.Gimp.Image, "new_with_precision", Mock(return_value=scratch)),
+                (self.module.Gimp.Layer, "new_from_drawable", Mock(return_value=copy))):
+            p = patch.object(target, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        return scratch
+
     def test_current_settings_read_a_copy_of_the_layer(self):
-        layer, fresh = Mock(), Mock()
+        layer, fresh, copy = Mock(), Mock(), Mock()
         stale = Mock()
         stale.get_id.return_value = 7
         layer.get_filters.return_value = [stale]
-        copy = layer.copy.return_value
+        scratch = self.scratch_copy(copy)
         copy.get_filters.return_value = [fresh]
         y = pspec("GParamDouble")
         y.name = "std-dev-y"
@@ -216,24 +227,24 @@ class LiveFilterTests(unittest.TestCase):
         fresh.get_config.return_value.get_property.return_value = 20.0
         self.assertEqual(self.plugin._current_settings(layer), {7: {"std-dev-y": 20.0}})
         stale.get_config.assert_not_called()
-        copy.delete.assert_called_once_with()
-        # A copy whose filters don't line up is an error, and is still deleted.
-        copy.reset_mock()
+        scratch.delete.assert_called_once_with()
+        # A copy whose filters don't line up is an error; the copy is still deleted.
+        scratch.reset_mock()
         copy.get_filters.return_value = []
         self.assertRaises(RuntimeError, self.plugin._current_settings, layer)
-        copy.delete.assert_called_once_with()
+        scratch.delete.assert_called_once_with()
 
     def test_current_settings_refuse_a_stack_reordered_while_copying(self):
         layer, copy = Mock(), Mock()
         first, second = Mock(), Mock()
         first.get_id.return_value, second.get_id.return_value = 7, 8
-        # GIMP reorders the two filters between get_filters() and copy().
+        # GIMP reorders the two filters between get_filters() and the copy.
         layer.get_filters.side_effect = [[first, second], [second, first]]
-        layer.copy.return_value = copy
+        scratch = self.scratch_copy(copy)
         copy.get_filters.return_value = [Mock(), Mock()]
         self.assertRaisesRegex(RuntimeError, "changed while they were read",
                                self.plugin._current_settings, layer)
-        copy.delete.assert_called_once_with()
+        scratch.delete.assert_called_once_with()
 
     def test_edit_filter_sets_new_blend_mode_and_opacity(self):
         calls, config = self.edit_setup()
