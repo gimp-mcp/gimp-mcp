@@ -29,6 +29,7 @@ import platform
 import re
 import selectors
 import signal
+from collections.abc import Mapping
 
 # Constants for configuration and thresholds
 MAX_REGION_SIZE = 8192  # Maximum region dimension in pixels
@@ -2988,6 +2989,19 @@ class MCPPlugin(Gimp.PlugIn):
         return cls if gtype is not None and gtype.name == name else None
 
     @staticmethod
+    def _enum_members(cls):
+        """Every value of a PyGObject enum class (Gimp.LayerMode, Gimp.HueRange, ...).
+
+        PyGObject 3.51-3.52 made enums standard Python enums without __enum_values__
+        (3.53 brought it back); there __members__ lists them, aliases included.
+        """
+        values = getattr(cls, "__enum_values__", None)
+        if isinstance(values, dict):
+            return list(values.values())
+        members = getattr(cls, "__members__", None)
+        return list(dict.fromkeys(members.values())) if isinstance(members, Mapping) else []
+
+    @staticmethod
     def _pspec_kind(pspec):
         """What kind of value a filter property takes, or None if the tools can't set it.
 
@@ -3022,7 +3036,7 @@ class MCPPlugin(Gimp.PlugIn):
         """
         if pspec.__gtype__.name == "GParamEnum":
             cls = MCPPlugin._enum_class(pspec)
-            return [member.value_nick for member in cls.__enum_values__.values()] if cls else None
+            return [member.value_nick for member in MCPPlugin._enum_members(cls)] if cls else None
         try:
             return list(Gimp.param_spec_choice_get_choice(pspec).list_nicks())
         except (TypeError, AttributeError):
@@ -3058,7 +3072,7 @@ class MCPPlugin(Gimp.PlugIn):
             if not isinstance(value, str) or (choices is not None and value not in choices):
                 raise ValueError(f"{where}={value!r} is not one of: {', '.join(choices or [])}")
             if pspec.__gtype__.name == "GParamEnum":
-                return next(member for member in self._enum_class(pspec).__enum_values__.values()
+                return next(member for member in self._enum_members(self._enum_class(pspec))
                             if member.value_nick == value)
             return value
         if kind == "color":
@@ -5077,8 +5091,7 @@ class MCPPlugin(Gimp.PlugIn):
     @staticmethod
     def _layer_mode_values():
         """Every Gimp.LayerMode value GIMP defines."""
-        values = getattr(Gimp.LayerMode, "__enum_values__", None)
-        return list(values.values()) if isinstance(values, dict) else []
+        return MCPPlugin._enum_members(Gimp.LayerMode)
 
     def _blend_mode_to_string(self, mode):
         """Name of a Gimp.LayerMode, as create_layer/set_layer_properties take it.

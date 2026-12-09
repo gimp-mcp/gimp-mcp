@@ -3,6 +3,7 @@
 Checks, with fake filters and property specs, that:
 - property values are checked and converted by type (numbers, whole numbers,
   booleans, choices, GIMP enums, colors, text), and a bad one changes nothing;
+  GIMP enums are read on PyGObject releases with and without __enum_values__;
 - operation names are normalized, and blend modes, internal operations and
   operations needing a second input are refused;
 - edit_filter sets the filter's current settings, blend mode and opacity again
@@ -16,6 +17,7 @@ Checks, with fake filters and property specs, that:
 
 Exits 0 on pass, 1 on fail.
 """
+import enum
 import types
 import unittest
 from unittest.mock import Mock, call, patch
@@ -113,6 +115,22 @@ class LiveFilterTests(unittest.TestCase):
         other = pspec("GParamEnum", "GeglSomething")
         self.assertIsNone(self.plugin._pspec_kind(other))
         self.assertRaisesRegex(ValueError, "call_api", self.value, other, "x")
+
+    def test_gimp_enums_without_enum_values_are_read_from_members(self):
+        # PyGObject 3.51-3.52 made enums standard Python enums, without __enum_values__.
+        class HueRange(enum.IntEnum):
+            ALL = 0
+            RED = 1
+
+            @property
+            def value_nick(self):
+                return self.name.lower()
+
+        HueRange.__gtype__ = types.SimpleNamespace(name="GimpHueRange")
+        spec = pspec("GParamEnum", "GimpHueRange")
+        with patch.object(self.module.Gimp, "HueRange", HueRange, create=True):
+            self.assertIs(self.value(spec, "red"), HueRange.RED)
+            self.assertRaisesRegex(ValueError, "all, red", self.value, spec, "pink")
 
     def test_colors_take_the_tools_color_formats(self):
         spec = pspec("GimpParamColor", "GeglColor")
