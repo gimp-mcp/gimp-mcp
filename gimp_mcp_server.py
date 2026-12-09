@@ -3493,7 +3493,10 @@ def close_image(
     - image_index: Index of the image to close (default 0)
     - save_first: If True, save as XCF before closing (default False)
 
-    Returns status dict.
+    Returns {"status": "success"}, plus saved_path with save_first: the XCF's
+    path. An image that has no file (never saved, e.g. from new_canvas) goes to
+    gimp_backup_<id>.xcf in the temp folder, replacing an older backup of that name.
+    If the image was saved but can't be closed, the error says where it went.
     """
     try:
         conn = get_gimp_connection()

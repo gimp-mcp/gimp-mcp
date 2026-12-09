@@ -14,6 +14,11 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 
 ## [Unreleased]
 
+### Changed
+- `close_image(save_first=true)` returns `saved_path`, the path of the `.xcf` it saved (#145).
+  An image without a file goes to `gimp_backup_<id>.xcf` in the temp folder, and nothing
+  said so before. When the image is saved but can't be closed, the error names the file.
+
 ### Fixed
 - `add_filter`, `edit_filter` and `list_filters` no longer leak memory in GIMP (#145). Each
   call leaked two GeglBuffers per filter on the layer, or on a layer inside it for a group

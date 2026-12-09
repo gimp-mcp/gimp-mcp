@@ -45,6 +45,7 @@ class CloseImageSaveFirstTests(unittest.TestCase):
         image = self._image(os.path.join(self.tmp.name, "photo.png"))
         result = self.plugin._close_image({"save_first": True})
         self.assertEqual(result["status"], "success", result)
+        self.assertEqual(result["results"]["saved_path"], os.path.join(self.tmp.name, "photo.xcf"))
         self.plugin._run_pdb.assert_called_once()
         image.delete.assert_called_once()
 
@@ -55,6 +56,7 @@ class CloseImageSaveFirstTests(unittest.TestCase):
         image = self._image(xcf)
         result = self.plugin._close_image({"save_first": True})
         self.assertEqual(result["status"], "success", result)
+        self.assertEqual(result["results"]["saved_path"], xcf)
         self.plugin._run_pdb.assert_called_once()
         image.delete.assert_called_once()
 
@@ -85,8 +87,33 @@ class CloseImageSaveFirstTests(unittest.TestCase):
         with patch("tempfile.gettempdir", return_value=self.tmp.name):
             result = self.plugin._close_image({"save_first": True})
         self.assertEqual(result["status"], "success", result)
+        self.assertEqual(result["results"]["saved_path"], backup)
         self.plugin._run_pdb.assert_called_once()
         image.delete.assert_called_once()
+
+    def test_no_saved_path_without_save_first(self):
+        image = self._image(os.path.join(self.tmp.name, "photo.png"))
+        result = self.plugin._close_image({})
+        self.assertEqual(result, {"status": "success", "results": {"status": "success"}})
+        self.plugin._run_pdb.assert_not_called()
+        image.delete.assert_called_once()
+
+    def test_error_after_saving_names_the_file(self):
+        # Saved, but the image stays open (a window the plugin doesn't track)
+        image = self._image(os.path.join(self.tmp.name, "photo.png"))
+        image.delete.side_effect = None
+        result = self.plugin._close_image({"save_first": True})
+        self.assertEqual(result["status"], "error", result)
+        self.assertIn(os.path.join(self.tmp.name, "photo.xcf"), result["error"])
+        self.plugin._run_pdb.assert_called_once()
+
+    def test_failed_save_is_not_reported_as_saved(self):
+        image = self._image(os.path.join(self.tmp.name, "photo.png"))
+        self.plugin._run_pdb.side_effect = RuntimeError("disk full")
+        result = self.plugin._close_image({"save_first": True})
+        self.assertEqual(result["status"], "error", result)
+        self.assertNotIn("saved to", result["error"])
+        image.delete.assert_not_called()
 
 
 if __name__ == "__main__":
