@@ -2931,7 +2931,8 @@ def add_filter(
     - properties: The operation's settings, e.g. {"std-dev-x": 8, "std-dev-y": 8};
       describe_filter lists them with their ranges. Omitted ones keep their defaults.
       Colors take any color the other tools take ("#ff8000", "orange", ...). If GIMP
-      doesn't keep a value as given, the filter isn't added and the error says which.
+      doesn't keep a value as given (also blend_mode or opacity), the filter isn't added
+      and the error says which.
     - name: Name shown in GIMP (default: the operation name)
     - blend_mode: How the filter's result combines with the layer: REPLACE (default;
       the result replaces the layer's pixels) or a layer blend mode (NORMAL, MULTIPLY,

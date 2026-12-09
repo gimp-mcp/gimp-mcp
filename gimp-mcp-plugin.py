@@ -3409,6 +3409,7 @@ class MCPPlugin(Gimp.PlugIn):
                         filtr.set_visible(False)
                     settings = self._current_settings(layer)[filtr.get_id()]
                     problems = self._not_applied(values, settings)
+                    problems += self._mode_opacity_not_kept(filtr, mode, opacity)
                     if problems:
                         raise ValueError(f"GIMP didn't keep the requested settings of "
                                          f"{op_name}, so the filter wasn't added: "

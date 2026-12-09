@@ -302,6 +302,13 @@ class LiveFilterTests(unittest.TestCase):
         # GIMP keeps what was set, unless a test says otherwise.
         self.gimp_has = {}
         config.set_property.side_effect = self.gimp_has.__setitem__
+        self.gimp_filter = {}
+        filtr.set_blend_mode.side_effect = lambda mode: self.gimp_filter.__setitem__(
+            "mode", mode)
+        filtr.set_opacity.side_effect = lambda opacity: self.gimp_filter.__setitem__(
+            "opacity", opacity)
+        filtr.get_blend_mode.side_effect = lambda: self.gimp_filter["mode"]
+        filtr.get_opacity.side_effect = lambda: self.gimp_filter["opacity"]
         other = Mock()
         other.get_id.return_value = 99
         layer.get_filters.return_value = [filtr, other] if appended else [other]
@@ -438,6 +445,26 @@ class LiveFilterTests(unittest.TestCase):
         result = self.plugin._add_filter({"operation": "gaussian-blur",
                                           "properties": {"std-dev-x": 4}})
         self.assertIn("std-dev-x: asked 4.0, GIMP has 1.0", result.get("error", ""))
+        calls.filter.delete.assert_called_once_with()
+        calls.image.undo_group_end.assert_called_once_with()
+
+    def test_add_filter_removes_a_filter_whose_blend_mode_gimp_changed(self):
+        calls = self.add_setup()
+        # GIMP ends up with another blend mode than the one set.
+        calls.filter.get_blend_mode.side_effect = lambda: "NORMAL"
+        result = self.plugin._add_filter({"operation": "gaussian-blur",
+                                          "blend_mode": "multiply"})
+        error = result.get("error", "")
+        self.assertIn("so the filter wasn't added", error)
+        self.assertIn("blend_mode: asked MULTIPLY, GIMP has NORMAL", error)
+        calls.filter.delete.assert_called_once_with()
+        calls.image.undo_group_end.assert_called_once_with()
+
+    def test_add_filter_removes_a_filter_whose_opacity_gimp_changed(self):
+        calls = self.add_setup()
+        calls.filter.get_opacity.side_effect = lambda: 0.25
+        result = self.plugin._add_filter({"operation": "gaussian-blur", "opacity": 90})
+        self.assertIn("opacity: asked 90.0, GIMP has 25.0", result.get("error", ""))
         calls.filter.delete.assert_called_once_with()
         calls.image.undo_group_end.assert_called_once_with()
 
