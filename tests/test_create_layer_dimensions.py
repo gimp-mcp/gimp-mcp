@@ -22,6 +22,7 @@ class CreateLayerDimensionsTests(unittest.TestCase):
         self.layer.get_name.return_value = "test"
         self.layer.get_id.return_value = 7
         self.layer.get_parent.return_value = None
+        self.layer.get_mode.return_value = 28
         self.new_layer = Mock(return_value=self.layer)
         self.plugin._get_image = Mock(return_value=self.image)
         self.plugin._blend_mode_from_string = Mock(return_value=28)

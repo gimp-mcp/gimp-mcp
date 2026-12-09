@@ -345,6 +345,9 @@ def main():
         def delete(self):
             ops.append("layer_delete")
 
+        def get_mode(self):
+            return 0
+
         def get_parent(self):
             return None
 
@@ -374,7 +377,7 @@ def main():
     gimp.Image = types.SimpleNamespace(new=lambda width, height, base_type: NewImage())
     gimp.Layer = types.SimpleNamespace(new=lambda *args: NewLayer())
     p._create_display = lambda image: False
-    p._blend_mode_from_string = lambda mode: 0
+    p._blend_mode_from_string = lambda mode, for_layer=False: 0
     img.get_base_type = lambda: gimp.ImageBaseType.RGB
     img.insert_layer = lambda layer, parent, position: True
     img.get_item_position = lambda layer: 0

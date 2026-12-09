@@ -388,7 +388,39 @@ metadata = get_image_metadata()
 `INDEXEDA`. `RGB` and `RGBA` differ only in the alpha channel, so `RGB` there means "RGB
 without alpha"; `basic.base_type` is the image's color mode (`RGB`, `Grayscale` or `Indexed`)
 and says nothing about alpha. `blend_mode` uses the names `create_layer` and
-`set_layer_properties` take.
+`set_layer_properties` take: 16 common names (`NORMAL`, `HARD_LIGHT`, ...) and GIMP's other
+layer modes by name (`ADDITION`, `SUBTRACT`, `NORMAL_LEGACY`, ...). See
+[Blend mode names](#blend-mode-names) for the full list.
+
+#### Blend mode names
+`create_layer` and `set_layer_properties` take these `blend_mode` names. They are GIMP's own
+nicks for `Gimp.LayerMode`, in upper case with `-` written as `_`, and are matched ignoring case,
+with spaces or hyphens for underscores. `list_layers` reports a layer's mode under the same name.
+
+- Common names (16): `NORMAL`, `MULTIPLY`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `DODGE`,
+  `BURN`, `HARD_LIGHT`, `SOFT_LIGHT`, `DIFFERENCE`, `HUE`, `SATURATION`, `COLOR`, `LUMINOSITY`,
+  `DISSOLVE`. Each is also taken under GIMP's nick (`DARKEN_ONLY`, `LIGHTEN_ONLY`, `HARDLIGHT`,
+  `SOFTLIGHT`, `HSV_HUE`, `HSV_SATURATION`, `HSL_COLOR`, `HSV_VALUE`).
+- Other modes: `ADDITION`, `SUBTRACT`, `DIVIDE`, `GRAIN_EXTRACT`, `GRAIN_MERGE`, `VIVID_LIGHT`,
+  `PIN_LIGHT`, `LINEAR_LIGHT`, `HARD_MIX`, `EXCLUSION`, `LINEAR_BURN`, `LUMA_DARKEN_ONLY`,
+  `LUMA_LIGHTEN_ONLY`, `LUMINANCE`, `COLOR_ERASE`, `ERASE`, `MERGE`, `SPLIT`, `LCH_HUE`,
+  `LCH_CHROMA`, `LCH_COLOR`, `LCH_LIGHTNESS`.
+- Legacy modes: `NORMAL_LEGACY`, `MULTIPLY_LEGACY`, `SCREEN_LEGACY`,
+  `DIFFERENCE_LEGACY`, `ADDITION_LEGACY`, `SUBTRACT_LEGACY`,
+  `DARKEN_ONLY_LEGACY`, `LIGHTEN_ONLY_LEGACY`, `HSV_HUE_LEGACY`, `HSV_SATURATION_LEGACY`,
+  `HSL_COLOR_LEGACY`, `HSV_VALUE_LEGACY`, `DIVIDE_LEGACY`, `DODGE_LEGACY`, `BURN_LEGACY`,
+  `HARDLIGHT_LEGACY`, `SOFTLIGHT_LEGACY`, `GRAIN_EXTRACT_LEGACY`, `GRAIN_MERGE_LEGACY`.
+- `PASS_THROUGH` only works on a layer group. `set_layer_properties` returns GIMP's error for any
+  other layer, and `create_layer` returns an error because GIMP would create a `NORMAL` layer.
+
+GIMP refuses these modes on a layer, so both tools reject them with an error and leave the image
+alone: `BEHIND`, `BEHIND_LEGACY`, `COLOR_ERASE_LEGACY`, `OVERLAY_LEGACY`, `REPLACE`, `OVERWRITE`. `OVERLAY_LEGACY` is refused
+because GIMP 3.2 treats it as `SOFTLIGHT_LEGACY`; use that. (The filter tools
+take `REPLACE`; see `add_filter`.)
+
+`LUMINOSITY` is HSV Value (`HSV_VALUE`). `LUMINANCE` is GIMP's separate Luminance mode, a
+different one; GIMP 3.2 renamed its old `LUMINOSITY` to `LUMINANCE`, and this tool kept
+`LUMINOSITY` for HSV Value.
 
 #### Using `get_gimp_info()`
 ```python

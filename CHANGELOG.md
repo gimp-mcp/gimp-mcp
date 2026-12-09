@@ -24,6 +24,15 @@ and restart GIMP. If you pin the server to a version, install that version's plu
   call leaked two GeglBuffers per filter on the layer, or on a layer inside it for a group
   (about 5 MB per 30 calls on a 2000×2000 layer), and GIMP printed "GeglBuffers leaked"
   when it quit.
+- `create_layer`, `set_layer_properties` and the filter tools take every `Gimp.LayerMode` by name
+  (`ADDITION`, `SUBTRACT`, `DIVIDE`, `GRAIN_EXTRACT`, the `*_LEGACY` modes, ...), not only 16 of them,
+  so each `blend_mode` that `list_layers` reports can be set again (#153, #149).
+  `BEHIND`, `BEHIND_LEGACY`, `COLOR_ERASE_LEGACY`, `OVERLAY_LEGACY`, `REPLACE` and `OVERWRITE`
+  return an error on a layer: GIMP refuses them, or (`OVERLAY_LEGACY`) treats them as
+  `SOFTLIGHT_LEGACY`, which the error names. `set_layer_properties` returns GIMP's error when `set_mode` fails (for
+  example `PASS_THROUGH` on a layer that isn't a group), and `create_layer` frees the layer and
+  returns an error when GIMP creates it with another mode (`PASS_THROUGH` becomes `NORMAL`). `GIMP_MCP_PROTOCOL.md` lists the names a layer
+  takes and says `LUMINOSITY` is HSV Value, not `LUMINANCE`.
 - `close_image(save_first=true)` returns an error, and leaves the image open and unsaved, when
   `<name>.xcf` already exists and isn't the image's own file. It used to overwrite that file
   without asking (#145). Saving over the image's own `.xcf` still works.
