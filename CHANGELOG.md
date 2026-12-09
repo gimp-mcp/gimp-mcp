@@ -39,6 +39,12 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 - `add_filter` checks the blend mode and opacity GIMP kept, as `edit_filter` already does: if
   GIMP changes either, the filter isn't added and the error says which. It only checked the
   filter's settings before. No mode or opacity GIMP 3.2 changes on a filter is known.
+- With PyGObject 3.51 or 3.52 (PCLinuxOS ships GIMP 3.2 with 3.52), `create_layer`,
+  `set_layer_properties` and the filter tools take every blend mode name (`ADDITION`,
+  `NORMAL_LEGACY`, ...), not only the 16 basic ones, and `add_filter` and `edit_filter`
+  take filter properties set by name from a GIMP enum (`HueRange`, ...). The other blend
+  mode names returned "Unknown blend_mode", and such properties failed with an
+  `AttributeError`, because those PyGObject releases dropped `__enum_values__`.
 - `gradient_fill` resets the gradient's blend color space too, so a value left in the context by an
   earlier `call_api` call no longer changes the fill (#145).
 - `add_text`, `new_canvas` and `describe_filter` check whether GIMP accepted the new layer (#208).

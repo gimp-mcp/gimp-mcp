@@ -1,3 +1,4 @@
+import enum
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -124,6 +125,30 @@ class LayerBlendModeTests(unittest.TestCase):
             result = self.plugin._set_layer_properties({"blend_mode": "NOPE"})
             self.assertEqual(result["status"], "error")
             self.assertIn("Unknown blend_mode 'NOPE'", result["error"])
+
+    def test_other_layer_modes_are_found_without_enum_values(self):
+        # PyGObject 3.51-3.52 made enums standard Python enums, without __enum_values__.
+        class Mode(enum.IntEnum):
+            NORMAL_LEGACY = 0
+            ADDITION = 33
+            ALSO_ADDITION = 33  # an alias, listed once
+
+            @property
+            def value_nick(self):
+                return self.name.lower().replace("_", "-")
+
+        modes = Mock(NORMAL=object(), MULTIPLY=self.multiply, __members__=Mode.__members__)
+        with patch.object(self.module.Gimp, "LayerMode", modes):
+            self.assertEqual(self.plugin._layer_mode_values(),
+                             [Mode.NORMAL_LEGACY, Mode.ADDITION])
+            for name, mode in (("ADDITION", Mode.ADDITION), ("normal-legacy", Mode.NORMAL_LEGACY)):
+                with self.subTest(name=name):
+                    self.layer.reset_mock()
+                    result = self.plugin._set_layer_properties({"blend_mode": name})
+                    self.assertEqual(result["status"], "success", result)
+                    self.layer.set_mode.assert_called_once_with(mode)
+                    self.assertIs(self.plugin._blend_mode_from_string(
+                        self.plugin._blend_mode_to_string(mode)), mode)
 
     def test_set_layer_properties_reports_a_mode_gimp_refuses(self):
         class Mode:
