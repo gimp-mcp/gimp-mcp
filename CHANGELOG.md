@@ -36,6 +36,9 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 - `close_image(save_first=true)` returns an error, and leaves the image open and unsaved, when
   `<name>.xcf` already exists and isn't the image's own file. It used to overwrite that file
   without asking (#145). Saving over the image's own `.xcf` still works.
+- `add_filter` checks the blend mode and opacity GIMP kept, as `edit_filter` already does: if
+  GIMP changes either, the filter isn't added and the error says which. It only checked the
+  filter's settings before. No mode or opacity GIMP 3.2 changes on a filter is known.
 - `gradient_fill` resets the gradient's blend color space too, so a value left in the context by an
   earlier `call_api` call no longer changes the fill (#145).
 - `add_text`, `new_canvas` and `describe_filter` check whether GIMP accepted the new layer (#208).
