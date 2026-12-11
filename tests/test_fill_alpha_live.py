@@ -91,8 +91,11 @@ def main():
     made = False
     # The test changes the context's opacity and foreground; a pushed context
     # keeps them from outliving it. Feather off, so the test's own selections
-    # are sharp whatever an earlier call left there.
-    py("Gimp.context_push()", "Gimp.context_set_feather(False)")
+    # are sharp whatever an earlier call left there, and a solid brush with no
+    # dynamics, since draw_line paints with the context's brush.
+    py("Gimp.context_push()", "Gimp.context_set_feather(False)",
+       "Gimp.context_set_brush(Gimp.Brush.get_by_name('2. Hardness 100'))",
+       "Gimp.context_set_dynamics_name('Dynamics Off')")
     try:
         py("from gi.repository import Gegl",
            "_FA = Gimp.Image.new(40, 40, Gimp.ImageBaseType.RGB)",
