@@ -130,16 +130,20 @@ The main interface is the `call_api` tool with parameters:
   (unknown names, hex without `#`, `hsl()`, `cmyk()`, the wrong number of values)
   returns an error and paints nothing, when the tool uses the color: `fill_selection`
   with `fill_type` `background`, `pattern` or `transparent` ignores `color`.
-  - Alpha: fills that paint with the foreground color (`fill_rectangle`, `fill_ellipse`,
-    ...) ignore the color's alpha and paint fully opaque. Use a layer's opacity for
-    translucency. So `transparent`/`none` give a transparent fill only as the `fill` of
-    `new_canvas` and `create_layer`; as `resize_canvas`'s `fill` they enlarge the canvas
-    without adding a background (nothing is flattened, and parts of layers that extend past
-    the old edge become visible). Tools that paint with the color
-    (`fill_rectangle`, `fill_ellipse`, `fill_layer`, `draw_*`, `fill_selection`'s
-    foreground fill) paint them as opaque black. To make the selected pixels transparent,
-    use `fill_selection(fill_type="transparent")`; the selection stays active, and
-    `select_none` removes it.
+  - Alpha: tools that paint with the color (`fill_rectangle`, `fill_ellipse`,
+    `fill_layer`, `draw_*`, `fill_selection`'s foreground fill) paint a translucent color
+    at its alpha as paint opacity, so it blends over the pixels below; the layer's opacity
+    setting is unchanged (#145). GIMP's fills ignore the foreground's alpha, so the plugin
+    paints the opaque color through `_push_paint_context(opacity)`. With no `color`,
+    `fill_selection` and `draw_*` paint GIMP's current foreground opaque. A color with
+    alpha 0 (`transparent`, `none`, `#ff000000`) is an error in those tools, since it
+    would paint nothing. To make the selected pixels transparent, use
+    `fill_selection(fill_type="transparent")`; the selection stays active, and
+    `select_none` removes it. `apply_drop_shadow` multiplies its `opacity` by the color's
+    alpha. `transparent`/`none` give a transparent fill as the `fill` of `new_canvas` and
+    `create_layer`; as `resize_canvas`'s `fill` they enlarge the canvas without adding a
+    background (nothing is flattened, and parts of layers that extend past the old edge
+    become visible).
 - In `call_api` code, build colors from hex: `Gegl.Color.new("#ff8000")`. Unlike the tools,
   `Gegl.Color.new()` knows only the 16 basic HTML color names and `transparent`/`none`
   besides hex, and turns any other name (`orange`, `gold`, ...) into **cyan** without an

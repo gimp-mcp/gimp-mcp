@@ -706,7 +706,7 @@ def main():
     plugin._resolve_layer = real_resolve
 
     # A failed stroke must still clear the temporary selection.
-    plugin._push_paint_context = lambda: None
+    plugin._push_paint_context = lambda opacity=100.0: None
     for handler, shape in (("_draw_rectangle", "rectangle"), ("_draw_ellipse", "ellipse")):
         scenario({"gimp-drawable-edit-stroke-selection": (EXECUTION_ERROR, "locked")})
         r = getattr(plugin, handler)({"width": 10, "height": 10})

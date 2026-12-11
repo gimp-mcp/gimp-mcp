@@ -14,6 +14,17 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 
 ## [Unreleased]
 
+### Changed
+- `fill_rectangle`, `fill_ellipse`, `fill_layer`, `fill_selection`, `draw_line`,
+  `draw_rectangle` and `draw_ellipse` paint a translucent color (`rgba(255,0,0,0.5)`,
+  `#ff000080`) at its alpha, so it blends over the pixels below (#145). They used to paint
+  it fully opaque. A fully transparent color (`transparent`, `none`) is now an error there,
+  pointing to `fill_selection` with `fill_type` `transparent`; it used to paint opaque black.
+  With no `color`, `fill_selection` and the `draw_*` tools still paint the current
+  foreground opaque.
+- `apply_drop_shadow` multiplies `opacity` by the color's alpha (#145):
+  `rgba(0,0,0,0.5)` at opacity 60 gives a shadow at 30%.
+
 ## [0.11.0] - 2026-12-10
 
 ### Changed
