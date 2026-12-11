@@ -93,10 +93,15 @@ def main():
     # keeps them from outliving it. Feather off, so the test's own selections
     # are sharp whatever an earlier call left there, and a solid brush with no
     # dynamics, since draw_line paints with the context's brush.
-    py("Gimp.context_push()", "Gimp.context_set_feather(False)",
-       "Gimp.context_set_brush(Gimp.Brush.get_by_name('2. Hardness 100'))",
-       "Gimp.context_set_dynamics_name('Dynamics Off')")
+    # GIMP 3 has no "Dynamics Off" resource; context_enable_dynamics turns
+    # dynamics off. The setters return False on failure, so check them.
+    py("Gimp.context_push()")
     try:
+        py("Gimp.context_set_feather(False)",
+           "if not Gimp.context_set_brush(Gimp.Brush.get_by_name('2. Hardness 100')):\n"
+           "    raise RuntimeError('selecting the brush failed')",
+           "if not Gimp.context_enable_dynamics(False):\n"
+           "    raise RuntimeError('turning dynamics off failed')")
         py("from gi.repository import Gegl",
            "_FA = Gimp.Image.new(40, 40, Gimp.ImageBaseType.RGB)",
            "_layer = lambda n: [l for l in _FA.get_layers() if l.get_name() == n][0]")
