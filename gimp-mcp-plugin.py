@@ -464,6 +464,18 @@ def color_to_hex(spec):
                      f"'transparent', or a CSS color name such as 'orange'.{hint}")
 
 
+def split_alpha(spec):
+    """Split a color spec into its opaque "#rrggbb" and its alpha (0-1).
+
+    GIMP's fills and strokes paint the foreground fully opaque, whatever its
+    alpha (#145), so the tools paint the opaque color at the alpha as opacity.
+    Raises like color_to_hex.
+    """
+    hex_color = color_to_hex(spec)
+    alpha = int(hex_color[7:9], 16) / 255 if len(hex_color) == 9 else 1.0
+    return hex_color[:7], alpha
+
+
 # Gegl stores colour in linear light, so Gegl.Color.get_rgba() returns linear
 # floats; scaling those by 255 yields linear values wearing an sRGB label, and
 # #ff5733 reads back as (255, 24, 8).
@@ -684,6 +696,21 @@ class MCPPlugin(Gimp.PlugIn):
         if isinstance(spec, Gegl.Color):
             return spec
         return Gegl.Color.new(color_to_hex(spec))
+
+    def _paint_color(self, spec):
+        """Parse a color to paint with: (opaque Gegl.Color, opacity 0-100).
+
+        Pass the opacity to _push_paint_context(), so a translucent color
+        blends over the pixels (#145). A color with alpha 0 raises ValueError,
+        since it would paint nothing.
+        """
+        from gi.repository import Gegl
+        hex_color, alpha = split_alpha(spec)
+        if alpha == 0:
+            raise ValueError(f"The color {spec!r} is fully transparent, so it would paint "
+                             f"nothing. To make pixels transparent, select them and use "
+                             f"fill_selection with fill_type 'transparent'.")
+        return Gegl.Color.new(hex_color), alpha * 100.0
 
     def shutdown_server(self, signum=None, frame=None):
         """Gracefully shutdown the server."""
@@ -2834,15 +2861,16 @@ class MCPPlugin(Gimp.PlugIn):
                 except Exception:
                     pass
 
-    def _push_paint_context(self):
+    def _push_paint_context(self, opacity=100.0):
         """Push the context and reset the settings that change how paint lands.
 
         context_push() starts from a copy of the current context, so an
         opacity or paint mode left by an earlier call (e.g. via call_api)
         would otherwise blend every fill and stroke. Pair with context_pop().
+        `opacity` (0-100) is the paint color's alpha, from _paint_color().
         """
         Gimp.context_push()
-        Gimp.context_set_opacity(100.0)
+        Gimp.context_set_opacity(opacity)
         Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)
 
     @staticmethod
@@ -5397,9 +5425,9 @@ class MCPPlugin(Gimp.PlugIn):
             self._check_writable(drawable)
             # Parse the color first, so a bad color fails before the selection
             # is touched.
-            fg = self._color(color_str)
+            fg, opacity = self._paint_color(color_str)
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             saved = None
             try:
                 # edit_fill() fills only the selection, and with none the
@@ -5469,11 +5497,13 @@ class MCPPlugin(Gimp.PlugIn):
             # clears GIMP's redo history, even if nothing is painted.
             # With no color ("" or None: the MCP server sends None when it's
             # omitted), fill with the current foreground color.
-            fg = None
+            # Only a given color's alpha counts: GIMP's own foreground fill
+            # paints the current foreground opaque.
+            fg, opacity = None, 100.0
             if fill_type not in ("transparent", "background", "pattern") and color_str not in (None, ""):
-                fg = self._color(color_str)
+                fg, opacity = self._paint_color(color_str)
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             try:
                 if fill_type == "transparent":
                     # Ensure layer has alpha channel before deleting pixels
@@ -5540,9 +5570,10 @@ class MCPPlugin(Gimp.PlugIn):
             # Parse the color before the undo group opens: starting a group
             # clears GIMP's redo history, even if nothing is painted.
             # "" counts as omitted: clients often send it for optional arguments.
-            fg = self._color(color_str) if color_str not in (None, "") else None
+            fg, opacity = (self._paint_color(color_str) if color_str not in (None, "")
+                           else (None, 100.0))
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             try:
                 if fg is not None:
                     Gimp.context_set_foreground(fg)
@@ -5581,9 +5612,10 @@ class MCPPlugin(Gimp.PlugIn):
             # Parse the color first, so a bad color fails before the selection
             # is touched (the cleanup below clears it).
             # "" counts as omitted: clients often send it for optional arguments.
-            fg = self._color(color_str) if color_str not in (None, "") else None
+            fg, opacity = (self._paint_color(color_str) if color_str not in (None, "")
+                           else (None, 100.0))
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             try:
                 if fg is not None:
                     Gimp.context_set_foreground(fg)
@@ -5626,9 +5658,10 @@ class MCPPlugin(Gimp.PlugIn):
             # Parse the color first, so a bad color fails before the selection
             # is touched (the cleanup below clears it).
             # "" counts as omitted: clients often send it for optional arguments.
-            fg = self._color(color_str) if color_str not in (None, "") else None
+            fg, opacity = (self._paint_color(color_str) if color_str not in (None, "")
+                           else (None, 100.0))
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             try:
                 if fg is not None:
                     Gimp.context_set_foreground(fg)
@@ -5665,9 +5698,9 @@ class MCPPlugin(Gimp.PlugIn):
             self._check_writable(drawable)
             # Parse the color first, so a bad color fails before the selection
             # is touched (the cleanup below clears it).
-            fg = self._color(color_str)
+            fg, opacity = self._paint_color(color_str)
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             try:
                 self._select_shape(image, "rectangle", Gimp.ChannelOps.REPLACE, x, y, width, height)
                 Gimp.context_set_foreground(fg)
@@ -5699,9 +5732,9 @@ class MCPPlugin(Gimp.PlugIn):
             self._check_writable(drawable)
             # Parse the color first, so a bad color fails before the selection
             # is touched (the cleanup below clears it).
-            fg = self._color(color_str)
+            fg, opacity = self._paint_color(color_str)
             image.undo_group_start()
-            self._push_paint_context()
+            self._push_paint_context(opacity)
             try:
                 self._select_shape(image, "ellipse", Gimp.ChannelOps.REPLACE, x, y, width, height)
                 Gimp.context_set_foreground(fg)
@@ -6255,7 +6288,12 @@ class MCPPlugin(Gimp.PlugIn):
                 raise ValueError(f"blur_radius must be between 0 and 1500, got {params.get('blur_radius')!r}")
             if not math.isfinite(opacity) or not 0 <= opacity <= 100:
                 raise ValueError(f"opacity must be between 0 and 100, got {params.get('opacity')!r}")
-            shadow_color = self._color(color_str)
+            # The fill stays opaque (painting translucent over the alpha-locked
+            # copy would mix in the source's colors), so the color's alpha
+            # scales the shadow layer's opacity instead (#145).
+            shadow_hex, shadow_alpha = split_alpha(color_str)
+            shadow_color = self._color(shadow_hex)
+            opacity *= shadow_alpha
             image    = self._get_image(image_index)
             drawable = self._resolve_layer(image, layer_name, None)
             if drawable.is_group():

@@ -2244,7 +2244,7 @@ def fill_layer(
     """Fill an entire layer with a solid color.
 
     Parameters:
-    - color: Fill color as CSS name, hex, or rgb() string
+    - color: Fill color as CSS name, hex, or rgb() string; a translucent color (rgba(), #rrggbbaa) blends over the pixels; alpha 0 is an error
     - layer_name: Layer to fill; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
@@ -2283,7 +2283,8 @@ def fill_selection(
     Parameters:
     - color: Fill color as CSS name, hex, or rgb() string. Used unless fill_type is
              "background", "pattern" or "transparent"; omit it to fill with the
-             current foreground color
+             current foreground color (opaque). A translucent color (rgba(),
+             #rrggbbaa) blends over the pixels; alpha 0 is an error
     - fill_type: "foreground" (default), "background", "pattern", or "transparent"
                  (clears the selected pixels)
     - image_index: Target image index (default 0)
@@ -2350,7 +2351,8 @@ def draw_line(
     Parameters:
     - x1, y1: Start point
     - x2, y2: End point
-    - color: Stroke color (CSS / hex / rgb); uses current foreground if omitted
+    - color: Stroke color (CSS / hex / rgb); uses current foreground if omitted;
+             a translucent color (rgba(), #rrggbbaa) blends over the pixels; alpha 0 is an error
     - width: Stroke width in pixels, 1-10000 (default 2.0)
     - tool: "pencil" (default, hard edge) or "paintbrush" (soft edge)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
@@ -2390,7 +2392,7 @@ def draw_rectangle(
     Parameters:
     - x, y: Top-left corner
     - width, height: Rectangle dimensions
-    - color: Stroke color; uses current foreground if omitted
+    - color: Stroke color; uses current foreground if omitted; a translucent color (rgba(), #rrggbbaa) blends over the pixels; alpha 0 is an error
     - line_width: Stroke width in pixels, more than 0 and at most 2000 (default 2.0)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
@@ -2429,7 +2431,7 @@ def draw_ellipse(
     Parameters:
     - x, y: Top-left corner of the bounding box
     - width, height: Bounding box dimensions
-    - color: Stroke color; uses current foreground if omitted
+    - color: Stroke color; uses current foreground if omitted; a translucent color (rgba(), #rrggbbaa) blends over the pixels; alpha 0 is an error
     - line_width: Stroke width in pixels, more than 0 and at most 2000 (default 2.0)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
@@ -2467,7 +2469,7 @@ def fill_rectangle(
     Parameters:
     - x, y: Top-left corner
     - width, height: Rectangle dimensions
-    - color: Fill color (CSS name, hex, or rgb() string)
+    - color: Fill color (CSS name, hex, or rgb() string); a translucent color (rgba(), #rrggbbaa) blends over the pixels; alpha 0 is an error
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
@@ -2503,7 +2505,7 @@ def fill_ellipse(
     Parameters:
     - x, y: Top-left corner of the bounding box
     - width, height: Bounding box dimensions
-    - color: Fill color (CSS name, hex, or rgb() string)
+    - color: Fill color (CSS name, hex, or rgb() string); a translucent color (rgba(), #rrggbbaa) blends over the pixels; alpha 0 is an error
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)
 
@@ -2696,7 +2698,8 @@ def apply_drop_shadow(
     Parameters:
     - offset_x, offset_y: Shadow offset in pixels (default 5, 5)
     - blur_radius: Shadow softness radius (default 10)
-    - color: Shadow color (default "black")
+    - color: Shadow color (default "black"); its alpha scales opacity
+             (rgba(0,0,0,0.5) at opacity 60 gives 30)
     - opacity: Shadow opacity 0-100 (default 60)
     - layer_name: Target layer; defaults to the selected layer, else the top layer
     - image_index: Target image index (default 0)

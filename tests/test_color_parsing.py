@@ -239,7 +239,9 @@ def main():
 
     parsed = []
     real_color = p._color
+    real_paint_color = p._paint_color
     p._color = lambda spec: parsed.append(spec) or real_color(spec)
+    p._paint_color = lambda spec: parsed.append(spec) or real_paint_color(spec)
     for tool, params, expected_ops in [
         ("_draw_line", {"color": None, "x2": 5, "y2": 5}, ["pencil"]),
         ("_draw_line", {"color": "", "x2": 5, "y2": 5}, ["pencil"]),
@@ -272,6 +274,55 @@ def main():
         check(f"{tool} {params} runs {expected_ops}",
               r.get("status") == "success" and ops == expected_ops, (r.get("error"), ops))
     p._color = real_color
+    p._paint_color = real_paint_color
+
+    # #145: GIMP paints the foreground opaque whatever its alpha, so the tools
+    # set the opaque color and paint at the alpha as the context's opacity.
+    # With no color, or an opaque one, the opacity is 100.
+    gimp.context_set_opacity = staticmethod(lambda value: ops.append(f"opacity {value:.1f}"))
+    gimp.Selection.is_empty = staticmethod(lambda image: True)
+    check("split_alpha('#ff000080')", plugin.split_alpha("#ff000080") == ("#ff0000", 128 / 255),
+          plugin.split_alpha("#ff000080"))
+    check("split_alpha('rgba(0,0,255,0.25)')",
+          plugin.split_alpha("rgba(0,0,255,0.25)") == ("#0000ff", 64 / 255),
+          plugin.split_alpha("rgba(0,0,255,0.25)"))
+    check("split_alpha('orange') is opaque", plugin.split_alpha("orange") == ("#ffa500", 1.0),
+          plugin.split_alpha("orange"))
+    check("split_alpha('none')", plugin.split_alpha("none") == ("#000000", 0.0),
+          plugin.split_alpha("none"))
+    for tool, params, shape in [
+        ("_fill_rectangle", rect, ["select_rectangle"]),
+        ("_fill_ellipse", rect, ["select_ellipse"]),
+        ("_fill_layer", {}, []),
+        ("_fill_selection", {"fill_type": "foreground"}, []),
+        ("_draw_line", {"x2": 5, "y2": 5}, []),
+        ("_draw_rectangle", rect, ["select_rectangle"]),
+        ("_draw_ellipse", rect, ["select_ellipse"]),
+    ]:
+        draws = tool.startswith("_draw")
+        for color, opacity in [("rgba(255,0,0,0.5)", "50.2"), ("#f00", "100.0"),
+                               (None, "100.0")]:
+            if color is None and not draws and tool != "_fill_selection":
+                continue  # these tools always paint a color (default white)
+            ops.clear()
+            r = getattr(p, tool)({"image_index": 0, **params, "color": color})
+            paint = [stroke] if draws and tool != "_draw_line" else (["pencil"] if draws else [fill_fg])
+            # The shape tools select before they set the foreground, the draw
+            # tools after.
+            set_fg = [set_red] if color else []
+            want = ([f"opacity {opacity}"] + (shape + set_fg if not draws else set_fg + shape)
+                    + paint)
+            check(f"{tool} color={color!r} paints at opacity {opacity}",
+                  r.get("status") == "success" and ops == want, (r.get("error"), ops, want))
+        for clear in ("transparent", "none", "#ff000000", "rgba(255,0,0,0)"):
+            ops.clear()
+            started.clear()
+            r = getattr(p, tool)({"image_index": 0, **params, "color": clear})
+            check(f"{tool} color={clear!r} rejected before painting",
+                  r.get("status") == "error" and "fully transparent" in r.get("error", "")
+                  and "fill_type 'transparent'" in r.get("error", "")
+                  and not ops and not started, (r.get("error"), ops, len(started)))
+    gimp.context_set_opacity = staticmethod(lambda value: None)
 
     # resize_canvas: fill="none" is transparent, so it must not flatten the
     # image (a fill color flattens it onto that color).
