@@ -6611,6 +6611,9 @@ class MCPPlugin(Gimp.PlugIn):
             else:
                 icons = [(int(pt * scale), f"icon_{pt}@{scale}x.{fmt}") for pt, scale in IOS_SIZES]
 
+            # Collapse dot components before following symlinks, as Gio.File.new_for_path does.
+            if output_dir:
+                output_dir = os.path.normpath(output_dir)
             destinations = [(px, os.path.join(output_dir, name)) for px, name in icons]
             source_file = source_image.get_file()
             source_path = source_file.get_path() if source_file else None

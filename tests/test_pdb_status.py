@@ -1351,17 +1351,24 @@ def main():
           and {"size": 167, "file_path": icon_path} in r["results"]["exported"]
           else f"got {r}, scaled sizes {sizes}")
 
-    for kind, link in (("same path", None), ("symlink", os.symlink), ("hardlink", os.link)):
+    for kind, link in (("same path", None), ("symlink", os.symlink), ("hardlink", os.link),
+                       ("symlink followed by ..", None)):
         with tempfile.TemporaryDirectory() as icon_dir:
             target = Path(icon_dir) / "icon_83.5@2x.png"
             source = Path(icon_dir) / "source.png" if link else target
             source.write_bytes(b"original")
-            if link:
-                try:
+            try:
+                if link:
                     link(source, target)
-                except (NotImplementedError, OSError) as exc:
-                    print(f"SKIP: cannot create {kind}: {exc}")
-                    continue
+                elif kind == "symlink followed by ..":
+                    child = Path(icon_dir) / "other" / "child"
+                    child.mkdir(parents=True)
+                    alias = Path(icon_dir) / "alias"
+                    alias.symlink_to(child, target_is_directory=True)
+                    icon_dir = str(alias / "..")
+            except (NotImplementedError, OSError) as exc:
+                print(f"SKIP: cannot create {kind}: {exc}")
+                continue
             scenario(all_exports)
             with (
                 patch.object(OPEN_IMAGE, "get_file", create=True) as get_file,
