@@ -1336,6 +1336,66 @@ def main():
     check("_export_to_path without flatten exports the image itself, unmerged",
           None if pre_export_calls() == [] and ("image", "duplicate") not in CALLS else f"calls {CALLS}")
 
+    scenario(all_exports)
+    with (
+        patch.object(mod.Gimp, "get_images", return_value=[UnnamedImage()]),
+        patch.object(FakeImage, "scale", return_value=True) as scale,
+        patch.object(plugin, "_export_to_path") as writer,
+    ):
+        r = plugin._export_icon_sizes({"output_dir": out_dir, "platform": "ios"})
+    sizes = {write.args[1]: resize.args for write, resize in
+             zip(writer.call_args_list, scale.call_args_list, strict=True)}
+    icon_path = os.path.join(out_dir, "icon_83.5@2x.png")
+    check("export_icon_sizes scales the 83.5pt iOS icon to 167 pixels at 2x",
+          None if r["status"] == "success" and sizes.get(icon_path) == (167, 167)
+          and {"size": 167, "file_path": icon_path} in r["results"]["exported"]
+          else f"got {r}, scaled sizes {sizes}")
+
+    for kind, link in (("same path", None), ("symlink", os.symlink), ("hardlink", os.link),
+                       ("symlink followed by ..", None)):
+        with tempfile.TemporaryDirectory() as icon_dir:
+            target = Path(icon_dir) / "icon_83.5@2x.png"
+            source = Path(icon_dir) / "source.png" if link else target
+            source.write_bytes(b"original")
+            try:
+                if link:
+                    link(source, target)
+                elif kind == "symlink followed by ..":
+                    child = Path(icon_dir) / "other" / "child"
+                    child.mkdir(parents=True)
+                    alias = Path(icon_dir) / "alias"
+                    alias.symlink_to(child, target_is_directory=True)
+                    icon_dir = str(alias / "..")
+            except (NotImplementedError, OSError) as exc:
+                print(f"SKIP: cannot create {kind}: {exc}")
+                continue
+            scenario(all_exports)
+            with (
+                patch.object(OPEN_IMAGE, "get_file", create=True) as get_file,
+                patch.object(plugin, "_export_to_path") as writer,
+            ):
+                get_file.return_value.get_path.return_value = str(source)
+                r = plugin._export_icon_sizes({"output_dir": icon_dir, "platform": "ios"})
+            check(f"export_icon_sizes detects a source collision ({kind}) before any export",
+                  None if r["status"] == "error" and repr(str(target)) in r["error"]
+                  and not writer.called and ("image", "duplicate") not in CALLS
+                  else f"status {r['status']}, exports {writer.call_count}")
+
+    with (
+        tempfile.TemporaryDirectory(dir=".") as android_dir,
+        patch.object(OPEN_IMAGE, "get_file", create=True) as get_file,
+        patch.object(plugin, "_export_to_path") as writer,
+    ):
+        get_file.return_value.get_path.return_value = os.path.abspath(os.path.join(android_dir, "original.png"))
+        relative_dir = os.path.relpath(android_dir)
+        r = plugin._export_icon_sizes({"output_dir": os.path.join(relative_dir, "sub", "..")})
+        last_icon = os.path.join(relative_dir, "icon_playstore_512.png")
+        check("export_icon_sizes writes absolute Android paths and reports relative paths",
+              None if r["status"] == "success" and writer.call_count == 6
+              and writer.call_args.args[1] == os.path.abspath(last_icon)
+              and r["results"]["exported"][-1]["file_path"] == last_icon
+              else f"got {r}")
+
     # Tools exporting several files must reject a bad format before any work,
     # not report success with a per-image error list.
     for handler, params in (("_batch_export", {"format": "gif"}),

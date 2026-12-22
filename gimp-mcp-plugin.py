@@ -6601,26 +6601,31 @@ class MCPPlugin(Gimp.PlugIn):
                 (40, 2), (40, 3),
                 (60, 2), (60, 3),
                 (76, 1), (76, 2),
-                (84, 2),   # 83.5x2 rounded
+                (83.5, 2),
                 (1024, 1),
             ]
 
             source_image = self._get_image(src_index)
-            os.makedirs(output_dir, exist_ok=True)
+            if platform_str == "android":
+                icons = [(px, f"icon_{density}_{px}.{fmt}") for px, density in ANDROID_SIZES]
+            else:
+                icons = [(int(pt * scale), f"icon_{pt}@{scale}x.{fmt}") for pt, scale in IOS_SIZES]
+
+            # Use the same absolute paths for checks and Gio, even when PWD is a symlink.
+            absolute_dir = os.path.abspath(output_dir) if output_dir else output_dir
+            destinations = [(px, os.path.join(absolute_dir, name)) for px, name in icons]
+            source_file = source_image.get_file()
+            source_path = source_file.get_path() if source_file else None
+            if source_path:
+                source = os.path.normcase(os.path.realpath(source_path))
+                for _, path in destinations:
+                    if (os.path.normcase(os.path.realpath(path)) == source
+                            or self._previous_export_path(path, {source_path: source_path})):
+                        raise ValueError(f"Icon {path!r} would overwrite the source image. Choose another output directory.")
+
+            os.makedirs(absolute_dir, exist_ok=True)
             exported = []
-            sizes = ANDROID_SIZES if platform_str == "android" else IOS_SIZES
-
-            for entry in sizes:
-                if platform_str == "android":
-                    px, density = entry
-                    out_name = f"icon_{density}_{px}.{fmt}"
-                else:
-                    px, scale = entry
-                    actual_px = int(px * scale)
-                    out_name = f"icon_{px}@{scale}x.{fmt}"
-                    px = actual_px
-
-                out_path = os.path.join(output_dir, out_name)
+            for px, out_path in destinations:
                 dup = source_image.duplicate()
                 try:
                     src_w = dup.get_width()
@@ -6634,7 +6639,8 @@ class MCPPlugin(Gimp.PlugIn):
                         new_w = max(1, int(px * aspect))
                     self._check_ok(dup.scale(new_w, new_h), "Scaling the icon copy")
                     self._export_to_path(dup, out_path, fmt, 95, True)
-                    exported.append({"size": px, "file_path": out_path})
+                    reported_path = os.path.normpath(os.path.join(output_dir, os.path.basename(out_path)))
+                    exported.append({"size": px, "file_path": reported_path})
                 finally:
                     dup.delete()
 
