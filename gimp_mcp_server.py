@@ -3119,6 +3119,9 @@ def export_icon_sizes(
                    192 (xxxhdpi), 512 (Play Store)
     iOS sizes: 20x1/2/3, 29x1/2/3, 40x2/3, 60x2/3, 76x1/2, 83.5x2, 1024x1
 
+    If an icon would overwrite the source image's own file, returns an error and
+    writes nothing. Other existing files with an icon's name are overwritten.
+
     Parameters:
     - output_dir: Directory to write icon files into
     - platform: "android" (default) or "ios"
