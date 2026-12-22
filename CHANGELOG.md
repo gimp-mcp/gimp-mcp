@@ -17,6 +17,7 @@ and restart GIMP. If you pin the server to a version, install that version's plu
 ### Fixed
 - `export_icon_sizes` exports the 83.5 pt iOS icon at 2x as `icon_83.5@2x.png` (167 px).
   It used to round up to 84 pt and write `icon_84@2x.png` (168 px).
+  Icon export now stops before writing any files if a destination would overwrite the source image.
 
 ## [0.12.0] - 2026-12-16
 

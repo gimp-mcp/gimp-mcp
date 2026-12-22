@@ -1338,6 +1338,7 @@ def main():
 
     scenario(all_exports)
     with (
+        patch.object(mod.Gimp, "get_images", return_value=[UnnamedImage()]),
         patch.object(FakeImage, "scale", return_value=True) as scale,
         patch.object(plugin, "_export_to_path") as writer,
     ):
@@ -1349,6 +1350,40 @@ def main():
           None if r["status"] == "success" and sizes.get(icon_path) == (167, 167)
           and {"size": 167, "file_path": icon_path} in r["results"]["exported"]
           else f"got {r}, scaled sizes {sizes}")
+
+    for kind, link in (("same path", None), ("symlink", os.symlink), ("hardlink", os.link)):
+        with tempfile.TemporaryDirectory() as icon_dir:
+            target = Path(icon_dir) / "icon_83.5@2x.png"
+            source = Path(icon_dir) / "source.png" if link else target
+            source.write_bytes(b"original")
+            if link:
+                try:
+                    link(source, target)
+                except (NotImplementedError, OSError) as exc:
+                    print(f"SKIP: cannot create {kind}: {exc}")
+                    continue
+            scenario(all_exports)
+            with (
+                patch.object(OPEN_IMAGE, "get_file", create=True) as get_file,
+                patch.object(plugin, "_export_to_path") as writer,
+            ):
+                get_file.return_value.get_path.return_value = str(source)
+                r = plugin._export_icon_sizes({"output_dir": icon_dir, "platform": "ios"})
+            check(f"export_icon_sizes detects a source collision ({kind}) before any export",
+                  None if r["status"] == "error" and repr(str(target)) in r["error"]
+                  and not writer.called and ("image", "duplicate") not in CALLS
+                  else f"status {r['status']}, exports {writer.call_count}")
+
+    with (
+        patch.object(OPEN_IMAGE, "get_file", create=True) as get_file,
+        patch.object(plugin, "_export_to_path") as writer,
+    ):
+        get_file.return_value.get_path.return_value = os.path.join(out_dir, "original.png")
+        r = plugin._export_icon_sizes({"output_dir": out_dir})
+    check("export_icon_sizes still exports Android icons beside a distinct source",
+          None if r["status"] == "success" and writer.call_count == 6
+          and writer.call_args.args[1] == os.path.join(out_dir, "icon_playstore_512.png")
+          else f"got {r}")
 
     # Tools exporting several files must reject a bad format before any work,
     # not report success with a per-image error list.
