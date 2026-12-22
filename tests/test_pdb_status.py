@@ -1336,6 +1336,20 @@ def main():
     check("_export_to_path without flatten exports the image itself, unmerged",
           None if pre_export_calls() == [] and ("image", "duplicate") not in CALLS else f"calls {CALLS}")
 
+    scenario(all_exports)
+    with (
+        patch.object(FakeImage, "scale", return_value=True) as scale,
+        patch.object(plugin, "_export_to_path") as writer,
+    ):
+        r = plugin._export_icon_sizes({"output_dir": out_dir, "platform": "ios"})
+    sizes = {write.args[1]: resize.args for write, resize in
+             zip(writer.call_args_list, scale.call_args_list, strict=True)}
+    icon_path = os.path.join(out_dir, "icon_83.5@2x.png")
+    check("export_icon_sizes scales the 83.5pt iOS icon to 167 pixels at 2x",
+          None if r["status"] == "success" and sizes.get(icon_path) == (167, 167)
+          and {"size": 167, "file_path": icon_path} in r["results"]["exported"]
+          else f"got {r}, scaled sizes {sizes}")
+
     # Tools exporting several files must reject a bad format before any work,
     # not report success with a per-image error list.
     for handler, params in (("_batch_export", {"format": "gif"}),
