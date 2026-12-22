@@ -6611,10 +6611,9 @@ class MCPPlugin(Gimp.PlugIn):
             else:
                 icons = [(int(pt * scale), f"icon_{pt}@{scale}x.{fmt}") for pt, scale in IOS_SIZES]
 
-            # Collapse dot components before following symlinks, as Gio.File.new_for_path does.
-            if output_dir:
-                output_dir = os.path.normpath(output_dir)
-            destinations = [(px, os.path.join(output_dir, name)) for px, name in icons]
+            # Use the same absolute paths for checks and Gio, even when PWD is a symlink.
+            absolute_dir = os.path.abspath(output_dir) if output_dir else output_dir
+            destinations = [(px, os.path.join(absolute_dir, name)) for px, name in icons]
             source_file = source_image.get_file()
             source_path = source_file.get_path() if source_file else None
             if source_path:
@@ -6624,7 +6623,7 @@ class MCPPlugin(Gimp.PlugIn):
                             or self._previous_export_path(path, {source_path: source_path})):
                         raise ValueError(f"Icon {path!r} would overwrite the source image. Choose another output directory.")
 
-            os.makedirs(output_dir, exist_ok=True)
+            os.makedirs(absolute_dir, exist_ok=True)
             exported = []
             for px, out_path in destinations:
                 dup = source_image.duplicate()
@@ -6640,7 +6639,8 @@ class MCPPlugin(Gimp.PlugIn):
                         new_w = max(1, int(px * aspect))
                     self._check_ok(dup.scale(new_w, new_h), "Scaling the icon copy")
                     self._export_to_path(dup, out_path, fmt, 95, True)
-                    exported.append({"size": px, "file_path": out_path})
+                    reported_path = os.path.normpath(os.path.join(output_dir, os.path.basename(out_path)))
+                    exported.append({"size": px, "file_path": reported_path})
                 finally:
                     dup.delete()
 

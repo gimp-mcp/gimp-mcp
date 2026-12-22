@@ -1382,15 +1382,19 @@ def main():
                   else f"status {r['status']}, exports {writer.call_count}")
 
     with (
+        tempfile.TemporaryDirectory(dir=".") as android_dir,
         patch.object(OPEN_IMAGE, "get_file", create=True) as get_file,
         patch.object(plugin, "_export_to_path") as writer,
     ):
-        get_file.return_value.get_path.return_value = os.path.join(out_dir, "original.png")
-        r = plugin._export_icon_sizes({"output_dir": out_dir})
-    check("export_icon_sizes still exports Android icons beside a distinct source",
-          None if r["status"] == "success" and writer.call_count == 6
-          and writer.call_args.args[1] == os.path.join(out_dir, "icon_playstore_512.png")
-          else f"got {r}")
+        get_file.return_value.get_path.return_value = os.path.abspath(os.path.join(android_dir, "original.png"))
+        relative_dir = os.path.relpath(android_dir)
+        r = plugin._export_icon_sizes({"output_dir": os.path.join(relative_dir, "sub", "..")})
+        last_icon = os.path.join(relative_dir, "icon_playstore_512.png")
+        check("export_icon_sizes writes absolute Android paths and reports relative paths",
+              None if r["status"] == "success" and writer.call_count == 6
+              and writer.call_args.args[1] == os.path.abspath(last_icon)
+              and r["results"]["exported"][-1]["file_path"] == last_icon
+              else f"got {r}")
 
     # Tools exporting several files must reject a bad format before any work,
     # not report success with a per-image error list.
