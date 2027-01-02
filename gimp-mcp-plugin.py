@@ -32,11 +32,11 @@ import signal
 from collections.abc import Mapping
 
 # Constants for configuration and thresholds
-MAX_REGION_SIZE = 8192  # Maximum region dimension in pixels
 DEFAULT_TIMEOUT_SECONDS = 30  # Default timeout for operations
 VIGNETTE_SHAPES = ("circle", "square", "diamond", "horizontal", "vertical")  # gegl:vignette shape
 
-# Reported to the MCP server, which warns when it doesn't match its own version.
+# Reported to MCP clients, and by get_gimp_info. The uvx servers up to 0.12, which send JSON
+# commands instead of using MCP over HTTP, warn when it doesn't match their own version.
 # Keep in sync with SERVER_VERSION in gimp_mcp_server.py and version in pyproject.toml
 # (tests/test_version_handshake.py checks this).
 PLUGIN_VERSION = "0.12.0"
@@ -46,7 +46,6 @@ SETTINGS_FILE_NAME = "gimp-mcp.json"
 DEFAULT_SETTINGS = {"autostart": False, "port": DEFAULT_PORT}
 
 
-def N_(message): return message
 def _(message): return GLib.dgettext(None, message)
 
 
@@ -83,6 +82,11 @@ def save_settings(settings):
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2)
     os.replace(tmp_path, path)
+
+
+def mcp_url(port):
+    """The URL to add to an MCP client."""
+    return f"http://localhost:{port}/mcp"
 
 
 def _exchange(sock, payload, timeout):
@@ -547,6 +551,8 @@ class MCPPlugin(Gimp.PlugIn):
         self._restart_requested = threading.Event()
         self._restart_done = threading.Event()
         self._restart_result = None
+        self._mcp_server = None  # answers MCP over HTTP; see _get_mcp_server
+        self._mcp_server_lock = threading.Lock()
         # Displays opened by _create_display, keyed by image id; values are
         # always Gimp.Display objects. GIMP 3.2 exposes no Gimp.get_displays()
         # or Display.get_image(), so close_image and set_active_image cannot
@@ -600,7 +606,7 @@ class MCPPlugin(Gimp.PlugIn):
                                            DEFAULT_SETTINGS["autostart"], GObject.ParamFlags.READWRITE)
             procedure.add_int_argument("port", _("_Port"),
                                        _("TCP port the MCP server listens on (localhost only). "
-                                         "Set GIMP_MCP_PORT for the MCP client to match."),
+                                         "MCP clients connect to http://localhost:PORT/mcp."),
                                        1, 65535, DEFAULT_PORT, GObject.ParamFlags.READWRITE)
             procedure.add_menu_path('<Image>/Tools/MCP')
             return procedure
@@ -662,7 +668,10 @@ class MCPPlugin(Gimp.PlugIn):
         port = load_settings()["port"]
         listener = probe_listener(self.host, port)
         status = {"mcp": "RUNNING", "none": "STOPPED"}.get(listener, "PORT IN USE by another program")
-        self._report(config, f"Server status: {status} on {self.host}:{port}")
+        message = f"Server status: {status} on {self.host}:{port}"
+        if listener == "mcp":
+            message += f". URL for MCP clients: {mcp_url(port)}"
+        self._report(config, message)
         return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
     def _run_restart(self, procedure, config, run_data):
@@ -740,7 +749,7 @@ class MCPPlugin(Gimp.PlugIn):
                     continue
                 except OSError:
                     break
-                client_thread = threading.Thread(target=self._handle_client, args=(client,))
+                client_thread = threading.Thread(target=self._serve_client, args=(client, address))
                 client_thread.daemon = True
                 client_thread.start()
 
@@ -774,6 +783,13 @@ class MCPPlugin(Gimp.PlugIn):
                            f"by another program. Choose a different port in "
                            f"Tools > MCP > MCP Server Settings.")
 
+        try:
+            self._get_mcp_server()
+        except ImportError as e:
+            return (False, f"Could not start MCP server: {e}. Some of the plug-in's files are "
+                           f"missing. Install it again with: uvx gimp-mcp-plugin@latest "
+                           f"install-plugin")
+
         # Bind in the calling thread so a failure is reported instead of
         # leaving the process idling in the main loop with no server.
         print("Creating socket...")
@@ -790,7 +806,7 @@ class MCPPlugin(Gimp.PlugIn):
         self.set_pdb_error_handler(Gimp.PDBErrorHandler.PLUGIN)
         print(f"GimpMCP server started on {self.host}:{self.port}")
         if announce:
-            Gimp.message(f"MCP Server started on {self.host}:{self.port}")
+            Gimp.message(f"MCP server started. URL for MCP clients: {mcp_url(self.port)}")
 
         signal.signal(signal.SIGTERM, self.shutdown_server)
         signal.signal(signal.SIGINT, self.shutdown_server)
@@ -881,8 +897,8 @@ class MCPPlugin(Gimp.PlugIn):
         box.pack_start(port_row, False, False, 0)
 
         note = Gtk.Label(label=_("Changes apply the next time the MCP server starts.\n"
-                                 "If you change the port, set GIMP_MCP_PORT to the same\n"
-                                 "value in your MCP client config."))
+                                 "MCP clients connect to http://localhost:PORT/mcp, so if you\n"
+                                 "change the port, change it in their URL too."))
         note.set_xalign(0.0)
         note.get_style_context().add_class("dim-label")
         box.pack_start(note, False, False, 0)
@@ -916,12 +932,52 @@ class MCPPlugin(Gimp.PlugIn):
                    f"port {new_settings['port']}. Takes effect the next time the MCP server starts "
                    f"(restart GIMP for autostart).")
         if new_settings["port"] != DEFAULT_PORT:
-            message += (f" Set GIMP_MCP_PORT={new_settings['port']} in your MCP client config "
-                        f"so it connects to the same port.")
+            message += (f" In your MCP client, use the URL {mcp_url(new_settings['port'])}, or set "
+                        f"GIMP_MCP_PORT={new_settings['port']} if it runs uvx gimp-mcp-plugin.")
         print(f"[MCP] {message}")
         if config.get_property("run-mode") == Gimp.RunMode.INTERACTIVE:
             Gimp.message(message)
         return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+
+    def _get_mcp_server(self):
+        """The McpServer that answers HTTP requests, created on first use.
+
+        Its modules are next to this file, and are imported here rather than at the top so that
+        a missing one is reported when the server starts, instead of GIMP dropping the plug-in.
+        """
+        with self._mcp_server_lock:
+            if self._mcp_server is None:
+                folder = os.path.dirname(os.path.realpath(__file__))
+                if folder not in sys.path:
+                    sys.path.insert(0, folder)
+                import gimp_mcp_http
+                import gimp_mcp_tools
+                gimp_mcp_tools.set_command_runner(self._run_tool_command)
+                self._mcp_server = gimp_mcp_http.McpServer(
+                    gimp_mcp_tools.registry, "GimpMCP", PLUGIN_VERSION, gimp_mcp_tools.INSTRUCTIONS,
+                    call_lock=self.command_lock)
+            return self._mcp_server
+
+    def _run_tool_command(self, command_type, params):
+        """Run a command for an MCP tool. The McpServer holds command_lock during the tool call."""
+        return self.execute_command(json.dumps({"type": command_type, "params": params}))
+
+    def _serve_client(self, client, address):
+        """Serve a new connection: MCP over HTTP, or one JSON object per request.
+
+        An HTTP request starts with its method in capitals, which no JSON object does.
+        """
+        try:
+            client.settimeout(CLIENT_IDLE_TIMEOUT)
+            first = client.recv(1, socket.MSG_PEEK)
+        except OSError:
+            first = b""
+        if not first:
+            client.close()
+        elif first.isupper():
+            self._get_mcp_server().serve_connection(client, address)
+        else:
+            self._handle_client(client)
 
     @staticmethod
     def _is_check_server(request):
@@ -1006,9 +1062,8 @@ class MCPPlugin(Gimp.PlugIn):
                 parse = True
                 if error is not None:
                     # Stop at the first thing that isn't a request. Reading on
-                    # would run JSON that follows other text: a web page can
-                    # POST to this port, and the body of an HTTP request, after
-                    # its header lines, would be executed.
+                    # would run JSON that follows other text, e.g. the body of
+                    # something that is almost an HTTP request.
                     self._reply(client, error)
                     close_after_error = True
                     break
@@ -1130,6 +1185,40 @@ class MCPPlugin(Gimp.PlugIn):
         client.settimeout(CLIENT_REPLY_TIMEOUT)
         client.sendall(text.encode("utf-8") + b"\n")
 
+    # Commands that run the method of the same name (with a leading underscore) on their params
+    COMMANDS = (
+        # File operations
+        "new_canvas", "open_image", "open_image_as_layer", "save_xcf", "export_image",
+        "batch_export",
+        # Image adjustments
+        "auto_levels", "adjust_curves", "adjust_brightness_contrast", "adjust_hue_saturation",
+        "adjust_color_balance", "sharpen", "blur", "denoise", "desaturate", "invert_colors",
+        # Resize & transform
+        "scale_image", "scale_to_fit", "crop_to_selection", "crop_to_rect", "rotate_image",
+        "flip_image", "resize_canvas",
+        # Selections
+        "select_rectangle", "select_ellipse", "select_by_color", "select_all", "select_none",
+        "invert_selection", "modify_selection",
+        # Layer operations
+        "create_layer", "duplicate_layer", "delete_layer", "rename_layer", "set_layer_properties",
+        "reorder_layer", "flatten_image", "merge_visible_layers", "list_layers",
+        # Color & paint
+        "fill_layer", "fill_selection", "set_colors", "draw_line", "draw_rectangle", "draw_ellipse",
+        "fill_rectangle", "fill_ellipse", "gradient_fill",
+        # Text
+        "add_text", "edit_text", "list_fonts",
+        # Filters & effects
+        "apply_drop_shadow", "apply_gaussian_blur", "apply_pixelate", "apply_emboss",
+        "apply_vignette", "apply_noise", "add_filter", "list_filters", "edit_filter",
+        "remove_filter", "merge_filters", "describe_filter",
+        # Export pipelines
+        "export_icon_sizes", "export_web_optimized", "batch_resize", "export_sprite_sheet",
+        "export_social_media_kit",
+        # Utility
+        "list_images", "set_active_image", "undo", "redo", "convert_color_mode", "close_image",
+        "get_selection_bounds", "get_pixel_color", "get_histogram", "warp_region",
+    )
+
     def execute_command(self, request):
         """Run one command. Called from client threads; command_lock keeps commands from overlapping."""
         try:
@@ -1145,173 +1234,8 @@ class MCPPlugin(Gimp.PlugIn):
                 return self._get_context_state()
             elif "type" in j and j["type"] == "restart_server":
                 return self._restart_server()
-            elif "type" in j and j["type"] == "new_canvas":
-                params = j.get("params", {})
-                return self._new_canvas(params)
-            # ── Category 1: File Operations ──────────────────────────────────
-            elif "type" in j and j["type"] == "open_image":
-                return self._open_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "open_image_as_layer":
-                return self._open_image_as_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "save_xcf":
-                return self._save_xcf(j.get("params", {}))
-            elif "type" in j and j["type"] == "export_image":
-                return self._export_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "batch_export":
-                return self._batch_export(j.get("params", {}))
-            # ── Category 2: Image Adjustments ────────────────────────────────
-            elif "type" in j and j["type"] == "auto_levels":
-                return self._auto_levels(j.get("params", {}))
-            elif "type" in j and j["type"] == "adjust_curves":
-                return self._adjust_curves(j.get("params", {}))
-            elif "type" in j and j["type"] == "adjust_brightness_contrast":
-                return self._adjust_brightness_contrast(j.get("params", {}))
-            elif "type" in j and j["type"] == "adjust_hue_saturation":
-                return self._adjust_hue_saturation(j.get("params", {}))
-            elif "type" in j and j["type"] == "adjust_color_balance":
-                return self._adjust_color_balance(j.get("params", {}))
-            elif "type" in j and j["type"] == "sharpen":
-                return self._sharpen(j.get("params", {}))
-            elif "type" in j and j["type"] == "blur":
-                return self._blur(j.get("params", {}))
-            elif "type" in j and j["type"] == "denoise":
-                return self._denoise(j.get("params", {}))
-            elif "type" in j and j["type"] == "desaturate":
-                return self._desaturate(j.get("params", {}))
-            elif "type" in j and j["type"] == "invert_colors":
-                return self._invert_colors(j.get("params", {}))
-            # ── Category 3: Resize & Transform ───────────────────────────────
-            elif "type" in j and j["type"] == "scale_image":
-                return self._scale_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "scale_to_fit":
-                return self._scale_to_fit(j.get("params", {}))
-            elif "type" in j and j["type"] == "crop_to_selection":
-                return self._crop_to_selection(j.get("params", {}))
-            elif "type" in j and j["type"] == "crop_to_rect":
-                return self._crop_to_rect(j.get("params", {}))
-            elif "type" in j and j["type"] == "rotate_image":
-                return self._rotate_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "flip_image":
-                return self._flip_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "resize_canvas":
-                return self._resize_canvas(j.get("params", {}))
-            # ── Category 4: Selections ────────────────────────────────────────
-            elif "type" in j and j["type"] == "select_rectangle":
-                return self._select_rectangle(j.get("params", {}))
-            elif "type" in j and j["type"] == "select_ellipse":
-                return self._select_ellipse(j.get("params", {}))
-            elif "type" in j and j["type"] == "select_by_color":
-                return self._select_by_color(j.get("params", {}))
-            elif "type" in j and j["type"] == "select_all":
-                return self._select_all(j.get("params", {}))
-            elif "type" in j and j["type"] == "select_none":
-                return self._select_none(j.get("params", {}))
-            elif "type" in j and j["type"] == "invert_selection":
-                return self._invert_selection(j.get("params", {}))
-            elif "type" in j and j["type"] == "modify_selection":
-                return self._modify_selection(j.get("params", {}))
-            # ── Category 5: Layer Operations ──────────────────────────────────
-            elif "type" in j and j["type"] == "create_layer":
-                return self._create_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "duplicate_layer":
-                return self._duplicate_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "delete_layer":
-                return self._delete_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "rename_layer":
-                return self._rename_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "set_layer_properties":
-                return self._set_layer_properties(j.get("params", {}))
-            elif "type" in j and j["type"] == "reorder_layer":
-                return self._reorder_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "flatten_image":
-                return self._flatten_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "merge_visible_layers":
-                return self._merge_visible_layers(j.get("params", {}))
-            elif "type" in j and j["type"] == "list_layers":
-                return self._list_layers(j.get("params", {}))
-            # ── Category 6: Color & Paint ─────────────────────────────────────
-            elif "type" in j and j["type"] == "fill_layer":
-                return self._fill_layer(j.get("params", {}))
-            elif "type" in j and j["type"] == "fill_selection":
-                return self._fill_selection(j.get("params", {}))
-            elif "type" in j and j["type"] == "set_colors":
-                return self._set_colors(j.get("params", {}))
-            elif "type" in j and j["type"] == "draw_line":
-                return self._draw_line(j.get("params", {}))
-            elif "type" in j and j["type"] == "draw_rectangle":
-                return self._draw_rectangle(j.get("params", {}))
-            elif "type" in j and j["type"] == "draw_ellipse":
-                return self._draw_ellipse(j.get("params", {}))
-            elif "type" in j and j["type"] == "fill_rectangle":
-                return self._fill_rectangle(j.get("params", {}))
-            elif "type" in j and j["type"] == "fill_ellipse":
-                return self._fill_ellipse(j.get("params", {}))
-            elif "type" in j and j["type"] == "gradient_fill":
-                return self._gradient_fill(j.get("params", {}))
-            # ── Category 7: Text ──────────────────────────────────────────────
-            elif "type" in j and j["type"] == "add_text":
-                return self._add_text(j.get("params", {}))
-            elif "type" in j and j["type"] == "edit_text":
-                return self._edit_text(j.get("params", {}))
-            elif "type" in j and j["type"] == "list_fonts":
-                return self._list_fonts(j.get("params", {}))
-            # ── Category 8: Filters & Effects ────────────────────────────────
-            elif "type" in j and j["type"] == "apply_drop_shadow":
-                return self._apply_drop_shadow(j.get("params", {}))
-            elif "type" in j and j["type"] == "apply_gaussian_blur":
-                return self._apply_gaussian_blur(j.get("params", {}))
-            elif "type" in j and j["type"] == "apply_pixelate":
-                return self._apply_pixelate(j.get("params", {}))
-            elif "type" in j and j["type"] == "apply_emboss":
-                return self._apply_emboss(j.get("params", {}))
-            elif "type" in j and j["type"] == "apply_vignette":
-                return self._apply_vignette(j.get("params", {}))
-            elif "type" in j and j["type"] == "apply_noise":
-                return self._apply_noise(j.get("params", {}))
-            elif "type" in j and j["type"] == "add_filter":
-                return self._add_filter(j.get("params", {}))
-            elif "type" in j and j["type"] == "list_filters":
-                return self._list_filters(j.get("params", {}))
-            elif "type" in j and j["type"] == "edit_filter":
-                return self._edit_filter(j.get("params", {}))
-            elif "type" in j and j["type"] == "remove_filter":
-                return self._remove_filter(j.get("params", {}))
-            elif "type" in j and j["type"] == "merge_filters":
-                return self._merge_filters(j.get("params", {}))
-            elif "type" in j and j["type"] == "describe_filter":
-                return self._describe_filter(j.get("params", {}))
-            # ── Category 9: Export Pipelines ──────────────────────────────────
-            elif "type" in j and j["type"] == "export_icon_sizes":
-                return self._export_icon_sizes(j.get("params", {}))
-            elif "type" in j and j["type"] == "export_web_optimized":
-                return self._export_web_optimized(j.get("params", {}))
-            elif "type" in j and j["type"] == "batch_resize":
-                return self._batch_resize(j.get("params", {}))
-            elif "type" in j and j["type"] == "export_sprite_sheet":
-                return self._export_sprite_sheet(j.get("params", {}))
-            elif "type" in j and j["type"] == "export_social_media_kit":
-                return self._export_social_media_kit(j.get("params", {}))
-            # ── Category 10: Utility ──────────────────────────────────────────
-            elif "type" in j and j["type"] == "list_images":
-                return self._list_images(j.get("params", {}))
-            elif "type" in j and j["type"] == "set_active_image":
-                return self._set_active_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "undo":
-                return self._undo(j.get("params", {}))
-            elif "type" in j and j["type"] == "redo":
-                return self._redo(j.get("params", {}))
-            elif "type" in j and j["type"] == "convert_color_mode":
-                return self._convert_color_mode(j.get("params", {}))
-            elif "type" in j and j["type"] == "close_image":
-                return self._close_image(j.get("params", {}))
-            elif "type" in j and j["type"] == "get_selection_bounds":
-                return self._get_selection_bounds(j.get("params", {}))
-            elif "type" in j and j["type"] == "get_pixel_color":
-                return self._get_pixel_color(j.get("params", {}))
-            elif "type" in j and j["type"] == "get_histogram":
-                return self._get_histogram(j.get("params", {}))
-            elif "type" in j and j["type"] == "warp_region":
-                return self._warp_region(j.get("params", {}))
+            elif "type" in j and j["type"] in self.COMMANDS:
+                return getattr(self, "_" + j["type"])(j.get("params", {}))
             elif "cmds" in j:
                 a = ['python-fu-exec', j["cmds"]]
             else:
@@ -2252,7 +2176,7 @@ class MCPPlugin(Gimp.PlugIn):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.settimeout(1.0)
             sock.bind((self.host, self.port))
-            # Room for several clients connecting at once (the MCP server opens
+            # Room for several clients connecting at once (MCP clients may open
             # a connection per call); with 1, extra connects wait for a retry.
             sock.listen(16)
         except OSError:

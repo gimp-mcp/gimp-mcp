@@ -73,14 +73,14 @@ The AI removes the background, takes a snapshot to inspect the result, detects r
 ## Prerequisites
 
 - **GIMP 3.2+** — tested on GIMP 3.2.2 (Windows, macOS, Linux)
-- **uv** — Python package manager ([install uv](https://docs.astral.sh/uv/getting-started/installation/)); `uvx` downloads the MCP server and a suitable Python (3.11+) on first use
+- **uv** (optional) — Python package manager ([install uv](https://docs.astral.sh/uv/getting-started/installation/)); its `uvx` command is the shortest way to install the GIMP plugin, but [not the only one](#install-without-uvx). Clients that connect by URL don't need it
 - **MCP-compatible AI client** — Claude Desktop, Claude Code, Gemini CLI, PydanticAI, etc.
 
 ---
 
 ## Quick Start
 
-The MCP server and the GIMP plugin ship together as the [`gimp-mcp-plugin`](https://pypi.org/project/gimp-mcp-plugin/) package on PyPI. No clone needed.
+The MCP server runs inside GIMP, as part of the plugin. Your AI client connects to it at `http://localhost:9877/mcp`. The plugin comes from the [`gimp-mcp-plugin`](https://pypi.org/project/gimp-mcp-plugin/) package on PyPI, or from this repo.
 
 ### 1. Install the GIMP Plugin
 
@@ -90,7 +90,7 @@ Launch GIMP once (so its config folder exists), close it, then run:
 uvx gimp-mcp-plugin@latest install-plugin
 ```
 
-This copies the plugin into the newest GIMP 3.x config folder it finds (Linux standard, Snap and Flatpak locations, macOS, Windows) and makes it executable. Restart GIMP afterward.
+This copies the plugin and its files into the newest GIMP 3.x config folder it finds (Linux standard, Snap and Flatpak locations, macOS, Windows) and makes it executable. Restart GIMP afterward.
 
 - `--dry-run` shows where it would install without writing anything.
 - `--gimp-dir DIR` installs into a specific GIMP config folder, e.g. `--gimp-dir ~/.config/GIMP/3.2`.
@@ -99,22 +99,39 @@ If you have more than one GIMP 3 installation (e.g. a system GIMP and a Flatpak)
 
 > **Which folder does GIMP use?** GIMP names its per-user folder after its **major.minor**
 > version (`3.0`, `3.2`, `3.4`, …) and creates a fresh one on each minor upgrade, so the
-> plug-ins folder *moves* when you upgrade GIMP. Re-run `install-plugin` after upgrading.
+> plug-ins folder *moves* when you upgrade GIMP. Install the plugin again after upgrading.
 > To check the active path, open **Edit → Preferences → Folders → Plug-ins** in GIMP.
+
+#### Install without uvx
+
+This puts the plugin's files where GIMP looks for them. Restart GIMP afterward.
+
+macOS:
+```bash
+mkdir -p ~/Library/Application\ Support/GIMP/3.2/plug-ins/gimp-mcp-plugin && cd "$_" && curl -fsSL https://github.com/gimp-mcp/gimp-mcp/archive/main.tar.gz | tar -xz --strip-components=1
+```
+
+Linux:
+```bash
+mkdir -p ~/.config/GIMP/3.2/plug-ins/gimp-mcp-plugin && cd "$_" && curl -fsSL https://github.com/gimp-mcp/gimp-mcp/archive/main.tar.gz | tar -xz --strip-components=1
+```
+
+If GIMP shows a different plug-ins folder in its preferences (another version, Snap or Flatpak), use that one.
 
 ### 2. Start the MCP Server in GIMP
 
 1. Open any image in GIMP
 2. Go to **Tools > MCP > Start MCP Server**
-3. Server starts on `localhost:9877`
+3. GIMP shows the URL for your MCP client: `http://localhost:9877/mcp`
 
 #### Start automatically when GIMP launches
 
 To skip step 2 on every launch, open **Tools > MCP > MCP Server Settings...**, tick
 **Start MCP server when GIMP launches**, and restart GIMP. Autostart is off by default.
 
-The same dialog sets the **port** (default `9877`). If you change it, set `GIMP_MCP_PORT`
-in your MCP client config so the MCP server connects to the same port:
+The same dialog sets the **port** (default `9877`). If you change it, change it in your MCP
+client's URL too, e.g. `http://localhost:9988/mcp`. A client that runs `uvx gimp-mcp-plugin`
+needs `GIMP_MCP_PORT` instead:
 
 ```json
 "gimp": {
@@ -127,51 +144,22 @@ in your MCP client config so the MCP server connects to the same port:
 Settings are saved to `gimp-mcp.json` in GIMP's per-user config folder (e.g.
 `~/.config/GIMP/3.2/gimp-mcp.json`). Port changes apply the next time the server starts.
 
-#### Timeout for long commands
-
-The MCP server waits up to 300 seconds for GIMP to finish each command. For heavier work
-(large or 16-bit images, slow filters), set `GIMP_MCP_TIMEOUT` (in seconds) in your MCP
-client config, the same way as `GIMP_MCP_PORT` above, e.g. `"GIMP_MCP_TIMEOUT": "900"`.
-`check_server` reports the timeout in effect. When a command times out, GIMP may still be
-running it, so check the image before retrying. A command that was still waiting for an
-earlier one to finish is dropped instead, unless the earlier one finishes at that same
-moment. Only this timeout drops it: if your MCP client's own timeout or a cancel ends a call
-the MCP server has already sent to GIMP, the server keeps waiting, and GIMP may still run
-the command (see [Cancelling long commands](#cancelling-long-commands)). Your MCP client may have its own tool timeout
-(in Claude Code, `MCP_TOOL_TIMEOUT`, in milliseconds); raise it too if it's shorter.
-
 ### 3. Configure Your MCP Client
 
-`gimp-mcp-plugin@latest` makes `uvx` check PyPI for a new release each time your client starts the server.
-
-#### Claude Desktop
-`~/.config/Claude/claude_desktop_config.json` (Linux/macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
-
-```json
-{
-  "mcpServers": {
-    "gimp": {
-      "command": "uvx",
-      "args": ["gimp-mcp-plugin@latest"]
-    }
-  }
-}
-```
+Clients that run on your machine and support MCP over HTTP only need the URL. GIMP's MCP server
+has to be running when the client connects.
 
 #### Claude Code
 ```bash
-claude mcp add gimp-mcp -- uvx gimp-mcp-plugin@latest
+claude mcp add --transport http gimp-mcp http://localhost:9877/mcp
 ```
+If you start GIMP after Claude Code, run `/mcp` and reconnect. To share the server with everyone
+who works on a project, add it to the project's `.mcp.json`:
 
-#### Gemini CLI
-`~/.config/gemini/.gemini_config.json`:
 ```json
 {
   "mcpServers": {
-    "gimp": {
-      "command": "uvx",
-      "args": ["gimp-mcp-plugin@latest"]
-    }
+    "gimp-mcp": { "type": "http", "url": "http://localhost:9877/mcp" }
   }
 }
 ```
@@ -179,31 +167,64 @@ claude mcp add gimp-mcp -- uvx gimp-mcp-plugin@latest
 #### PydanticAI
 ```python
 from pydantic_ai import Agent
-from pydantic_ai.mcp import MCPServerStdio
+from pydantic_ai.mcp import MCPToolset
 
-server = MCPServerStdio('uvx', args=['gimp-mcp-plugin@latest'])
-agent = Agent('openai:gpt-4o', mcp_servers=[server])
+agent = Agent('openai:gpt-4o', toolsets=[MCPToolset('http://localhost:9877/mcp')])
 ```
+
+#### Claude Desktop, and other clients that start a command
+
+Chats in Claude Desktop reach URL connectors from Anthropic's servers, not from your machine, so
+they can't use a `localhost` URL. For those chats, and for clients without MCP over HTTP, `uvx
+gimp-mcp-plugin` passes messages between the client and the URL. It can start before GIMP does.
+
+Claude Desktop: `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS),
+`~/.config/Claude/claude_desktop_config.json` (Linux) or
+`%APPDATA%\Claude\claude_desktop_config.json` (Windows).
+Gemini CLI: `~/.config/gemini/.gemini_config.json`.
+
+```json
+{
+  "mcpServers": {
+    "gimp": {
+      "command": "uvx",
+      "args": ["gimp-mcp-plugin@latest"]
+    }
+  }
+}
+```
+
+#### Who can connect
+
+The server only listens on your own machine and refuses requests from websites. It has no
+password: any program running on your machine can use it, including the `call_api` tool, which
+runs Python code inside GIMP.
+
+#### Long commands
+
+The server has no time limit of its own. While GIMP works on a long command, it reports progress
+to the client every 15 seconds. Your MCP client may have its own limit (in Claude Code,
+`MCP_TOOL_TIMEOUT`, in milliseconds).
 
 #### Cancelling long commands
 
-GIMP runs one command at a time, in the order they're sent. While it works, the MCP server
-stays responsive, so your client can cancel a call. The cancel returns at once. A command
-the MCP server hasn't started by the time it acts on the cancel (still waiting its turn
-behind your earlier calls) never runs. One it has already started may still run, even if it
-hasn't reached GIMP yet, and one GIMP has already started is finished in the background.
-Check the image before retrying a cancelled edit, or it may be applied twice.
+GIMP runs one command at a time, in the order they arrive. If you cancel a call that is still
+waiting its turn, it never runs. One that GIMP has already started is finished in the background,
+so check the image before retrying a cancelled edit, or it may be applied twice.
 
 ### Updating
 
-The plugin and the MCP server must be the same version. When they differ, tool results include a `version_warning` with the command that fixes it, and `check_server` and `get_gimp_info` always report it. A server that already saw matching versions doesn't notice a plugin-only update until you run `check_server` or restart your MCP client. To update both:
+Run `uvx gimp-mcp-plugin@latest install-plugin`, or without `uvx`, the
+[download command](#install-without-uvx) for your system again. Then restart GIMP. The tools are
+part of the plugin, so nothing else has to match its version.
 
-1. Restart your MCP client. With `@latest`, it picks up the newest server.
-2. Run `uvx gimp-mcp-plugin@latest install-plugin` and restart GIMP.
+**From 0.12 or older:** the MCP server used to be the `uvx gimp-mcp-plugin` command. That setup
+keeps working, but `@latest` starts the new command, which needs the new plugin: until you update
+it, tool calls return an error with the command to run. Then you can switch to the URL.
 
 ### Running from a Git Checkout (contributors)
 
-To work on the code, run the server and install the plugin from a clone instead:
+To work on the code, install the plugin from a clone instead:
 
 ```bash
 git clone https://github.com/gimp-mcp/gimp-mcp.git
@@ -212,16 +233,8 @@ uv sync
 uv run gimp_mcp_server.py install-plugin    # installs this checkout's plugin
 ```
 
-Then point your MCP client at the checkout, e.g. for Claude Desktop:
-
-```json
-"gimp": {
-  "command": "uv",
-  "args": ["run", "--directory", "/full/path/to/gimp-mcp", "gimp_mcp_server.py"]
-}
-```
-
-Claude Code picks up the repo's `.mcp.json` automatically when started in the checkout. After `git pull`, re-run `install-plugin` if the plugin changed.
+Claude Code uses the URL from the repo's `.mcp.json` when started in the checkout. After `git pull` or any
+change to the plugin's files, re-run `install-plugin` and restart GIMP.
 
 ---
 
@@ -442,23 +455,26 @@ python run_tests.py
 
 ## Technical Architecture
 
-### Plugin ↔ Server Communication
+### How a Tool Call Reaches GIMP
 ```text
-AI Client (Claude, etc.)
-      │  MCP (stdio)
-      ▼
-gimp_mcp_server.py          ← MCP tool definitions
-      │  TCP JSON  :9877
-      ▼
-gimp-mcp-plugin.py          ← Runs inside GIMP process
+Claude Code, ...                 Claude Desktop, ...
+      │                                │  MCP (stdio)
+      │                                ▼
+      │                          gimp_mcp_server.py     ← uvx gimp-mcp-plugin: passes messages on
+      │  MCP (HTTP)                    │  MCP (HTTP)
+      ▼                                ▼
+http://localhost:9877/mcp  ─  the plugin, inside GIMP
+      gimp_mcp_http.py           ← MCP over HTTP
+      gimp_mcp_tools.py          ← tool definitions
+      gimp-mcp-plugin.py         ← the commands behind the tools
       │  PyGObject
       ▼
 GIMP 3.2 (gi.repository.Gimp)
 ```
 
-- MCP server translates tool calls into JSON commands sent to the plugin over TCP
-- Plugin executes operations directly in the GIMP process via PyGObject
-- Two message formats: `{"type": "...", "params": {...}}` for named tools, `{"cmds": ["python..."]}` for arbitrary exec
+- The server supports MCP 2026-07-28, and clients that use the older `initialize` handshake
+  (2025-11-25 and earlier). It only uses Python's standard library, so there is nothing to install into GIMP's Python
+- Scripts can also send plain JSON commands to the same port, without MCP: `{"type": "...", "params": {...}}` for a tool's command, `{"cmds": ["python..."]}` for arbitrary code. See [GIMP_MCP_PROTOCOL.md](GIMP_MCP_PROTOCOL.md#plugin-architecture)
 
 ### GIMP 3.2 Compatibility Notes
 
@@ -486,17 +502,17 @@ GIMP 3.x introduced breaking API changes from GIMP 2.x. Key fixes included in th
 ### "Could not connect to GIMP"
 - GIMP must be running with an image open
 - Start the MCP server: **Tools > MCP > Start MCP Server**, or enable autostart in **Tools > MCP > MCP Server Settings...**
-- If you changed the port in GIMP, set `GIMP_MCP_PORT` to the same value in your MCP client config
+- If you changed the port in GIMP, use the same one in your MCP client: in the URL, or as `GIMP_MCP_PORT` with `uvx gimp-mcp-plugin`
+- In Claude Code, run `/mcp` to reconnect if GIMP was started later
 - Check port 9877 (or your custom port) is not blocked by firewall
 
-### "GIMP did not reply within 300 s"
-- The command took longer than the MCP server waits. Raise `GIMP_MCP_TIMEOUT` (seconds) in your MCP client config; see [Timeout for long commands](#timeout-for-long-commands)
-- GIMP may still be running the command: check the image before retrying. If GIMP was still busy with an earlier command, this one was dropped (unless the earlier one finished at that same moment)
+### "The GIMP plugin is older than this MCP server"
+- Run the command in the message and restart GIMP. See [Updating](#updating)
 
 ### Plugin Not Visible in GIMP
 - Look under **Tools > MCP** (the plugin adds an `MCP` submenu, not a top-level `Tools` entry)
-- Confirm the plugin file is in the correct directory: `uvx gimp-mcp-plugin@latest install-plugin --dry-run` shows where it goes
-- **Upgraded GIMP recently?** A minor upgrade (e.g. 3.0 → 3.2) moves the per-user config folder to a new version directory; re-run `uvx gimp-mcp-plugin@latest install-plugin` (use `--dry-run` to see which folder it picks). Verify the active path via **Edit > Preferences > Folders > Plug-ins**.
+- Confirm the plugin file is in the correct directory: the folder shown in **Edit > Preferences > Folders > Plug-ins** should contain `gimp-mcp-plugin/gimp-mcp-plugin.py`
+- **Upgraded GIMP recently?** A minor upgrade (e.g. 3.0 → 3.2) moves the per-user config folder to a new version directory, so [install the plugin](#1-install-the-gimp-plugin) again
 - On Linux/macOS: ensure the file has execute permission (`chmod +x`)
 - Restart GIMP after installation
 - Check **Filters > Script-Fu > Console** for error messages

@@ -13,8 +13,8 @@ The client handler read until the whole buffer parsed as JSON, so:
   whole buffer after every read made large requests quadratic; closing with
   unread input reset the connection and could lose the error reply;
 - (while fixing these) reading on after something that isn't a request
-  would run the JSON body of an HTTP POST a web page sends to this port: the
-  connection must end at the first malformed request;
+  would run what follows it, such as the JSON body of an HTTP POST a web page
+  sends to this port: the connection must end at the first malformed request;
 - a reply json couldn't encode killed the handler thread, and the client
   waited for a reply that never came;
 - exec_and_get_results swapped sys.stdout for the whole process: log lines
@@ -177,19 +177,17 @@ def test_server(mod, port):
           replies == [{"status": "success", "results": ["alive\n"]}], replies)
 
     # The first thing that isn't a request ends the connection: nothing after
-    # it runs. A web page can POST to this port; the JSON body after the HTTP
-    # header lines must not be executed.
+    # it runs. A web page can POST to this port; its JSON body must not be
+    # executed. (tests/test_mcp_http.py covers MCP over HTTP.)
     body = json.dumps({"cmds": ["HTTP_EXECUTED = True"]})
     http = (f"POST / HTTP/1.1\r\nHost: localhost:{port}\r\n"
             f"Content-Type: text/plain;charset=UTF-8\r\nOrigin: http://example.com\r\n"
             f"Content-Length: {len(body)}\r\n\r\n{body}").encode()
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
         s.sendall(http)
-        replies = read_replies(s, 2)
-        closed = closed_by_server(s)
+        status_line = s.makefile("rb").readline()
     executed = exchange(port, cmds("print(globals().get('HTTP_EXECUTED', False))"))
-    check("an HTTP POST gets one error reply, and the connection is closed",
-          len(replies) == 1 and replies[0]["status"] == "error" and closed, replies)
+    check("an HTTP POST from a web page is refused", b" 403 " in status_line, status_line)
     check("... and the JSON body of the HTTP request is not run",
           executed == [{"status": "success", "results": ["False\n"]}], executed)
     replies = exchange(port, b"oops\n" + cmds("print('after')") + b"\n", count=2)

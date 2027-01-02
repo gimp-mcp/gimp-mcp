@@ -499,8 +499,18 @@ gimp_info = get_gimp_info()
 
 ## Plugin Architecture
 
-### Connection Protocol
-- **Host**: localhost (default)
+### MCP over HTTP
+MCP clients use `http://localhost:9877/mcp` (Streamable HTTP). The plug-in answers `POST`
+requests of MCP 2026-07-28, and of the versions with an `initialize` handshake (2024-11-05 to
+2025-11-25), as JSON. A tool call that takes longer than 10 s is answered as an event stream,
+with a `notifications/progress` every 15 s if the client sent a progress token. Requests whose
+`Host` or `Origin` isn't this machine are refused, so web pages can't use the server.
+
+### JSON Commands
+Scripts can send commands to the same port without MCP, as the uvx servers up to 0.12 did. The
+plug-in tells the two apart by the first byte of a connection.
+
+- **Host**: localhost
 - **Port**: 9877 (default)
 - **Transport**: TCP socket
 - **Requests**: one JSON object each, ending with a newline (a request without the
@@ -522,7 +532,7 @@ gimp_info = get_gimp_info()
   more while its request waits may have it run anyway.) Requests sent together on one
   connection are checked only when one has to wait for another connection's command, not
   while they wait for each other, so a client that may give up should send one request per
-  connection, as the MCP server does. Closing only the sending side (`shutdown(SHUT_WR)`)
+  connection. Closing only the sending side (`shutdown(SHUT_WR)`)
   looks the same to the plug-in, so a client that does it gets no reply to a request that
   had to wait; keep the connection open until the reply arrives.
 - **Errors**: a line that isn't JSON or UTF-8, a JSON value that isn't an object, other
@@ -530,8 +540,7 @@ gimp_info = get_gimp_info()
   object is run as soon as it has arrived), or a request left unfinished for 30 s or by
   the client closing its end, gets a
   `{"status": "error", "error": "Malformed request: ..."}` reply, and the connection is
-  closed: nothing sent after it runs (so the JSON body of an HTTP request, which a web
-  page can send to this port, never runs). A connection with no request for 300 s is
+  closed: nothing sent after it runs. A connection with no request for 300 s is
   closed.
 
 ### Command Types

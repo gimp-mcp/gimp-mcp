@@ -10,6 +10,8 @@ on:
     paths:
       - pyproject.toml
       - gimp_mcp_server.py
+      - gimp_mcp_http.py
+      - gimp_mcp_tools.py
       - gimp-mcp-plugin.py
       - docs/**
       - .github/workflows/publish.yml
@@ -43,15 +45,17 @@ jobs:
         run: |
           wheel=$(ls "$GITHUB_WORKSPACE"/dist/*.whl)
           uvx --isolated --from "$wheel" python -c "
-          import gimp_mcp_server as s
+          import gimp_mcp_server as s, gimp_mcp_tools as t
           assert 'site-packages' in s.__file__, s.__file__
-          assert s._read_doc('best_practices.md')
-          assert s._read_doc('iterative_workflow.md')
+          assert t.gimp_best_practices()
+          assert t.gimp_iterative_workflow()
           assert s.PLUGIN_SOURCE.is_file(), s.PLUGIN_SOURCE
           print('wheel OK:', s.__file__)
           "
           uvx --isolated --from "$wheel" gimp-mcp-plugin install-plugin --gimp-dir "$RUNNER_TEMP/GIMP/3.2"
-          cmp "$RUNNER_TEMP/GIMP/3.2/plug-ins/gimp-mcp-plugin/gimp-mcp-plugin.py" "$GITHUB_WORKSPACE/gimp-mcp-plugin.py"
+          for f in gimp-mcp-plugin.py gimp_mcp_http.py gimp_mcp_tools.py docs/best_practices.md docs/iterative_workflow.md; do
+            cmp "$RUNNER_TEMP/GIMP/3.2/plug-ins/gimp-mcp-plugin/$f" "$GITHUB_WORKSPACE/$f"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: dist

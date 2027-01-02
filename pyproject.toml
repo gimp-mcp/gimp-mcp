@@ -10,9 +10,7 @@ readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = [
-    "mcp>=2.3.0,<3",
-]
+dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/gimp-mcp/gimp-mcp"
@@ -25,8 +23,9 @@ gimp-mcp-server = "gimp_mcp_server:main"
 
 [tool.setuptools]
 # gimp-mcp-plugin.py is shipped too, for `gimp-mcp-plugin install-plugin` (it imports gi,
-# which only exists inside GIMP, so it is never imported from the package).
-py-modules = ["gimp_mcp_server", "gimp-mcp-plugin"]
+# which only exists inside GIMP, so it is never imported from the package). The plugin and
+# the server share gimp_mcp_http and gimp_mcp_tools; install-plugin copies them too.
+py-modules = ["gimp_mcp_server", "gimp_mcp_http", "gimp_mcp_tools", "gimp-mcp-plugin"]
 # Ship docs/*.md (read by the MCP prompts) as the gimp_mcp_docs package, without moving them.
 packages = ["gimp_mcp_docs"]
 package-dir = { gimp_mcp_docs = "docs" }
@@ -39,5 +38,7 @@ gimp_mcp_docs = ["*.md"]
 
 [dependency-groups]
 dev = [
+    # The tests check the plugin's MCP server against the official SDK's client and server.
+    "mcp>=2.4.1,<3",
     "pre-commit>=4.5.1",
 ]

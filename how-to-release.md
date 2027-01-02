@@ -21,14 +21,13 @@ Each entry under `## [Unreleased]` in `CHANGELOG.md` is a candidate for the rele
 
 On a branch off an up-to-date `main` (for example `release-X.Y.Z`):
 
-1. Bump the version in **three places**. They must match exactly: on a mismatch, tool results
-   carry a `version_warning` (except after a GIMP-only restart, see "5. Verify"), and
-   `tests/test_version_handshake.py` checks the three match:
+1. Bump the version in **three places**. They must match exactly
+   (`tests/test_version_handshake.py` checks this):
    - `pyproject.toml` → `version`
    - `gimp_mcp_server.py` → `SERVER_VERSION`
    - `gimp-mcp-plugin.py` → `PLUGIN_VERSION`
 2. Run `uv lock --upgrade`. It records the new version in `uv.lock` and moves every locked
-   dependency to its newest release allowed by `pyproject.toml` (so `mcp` stays below 3). The
+   development dependency to its newest release allowed by `pyproject.toml` (so `mcp` stays below 3). The
    lock only affects `uv run` in a checkout: the published wheel doesn't include it, so users
    aren't affected, and no CI workflow reads it. Upgrading here keeps the dev environment
    current without separate Dependabot PRs.
@@ -98,10 +97,8 @@ Then update your own setup:
 uvx gimp-mcp-plugin@X.Y.Z install-plugin
 ```
 
-Restart your MCP client so it starts the new server, and restart GIMP so it loads the new
-plugin. Restart both: if only GIMP restarts, the old server remembers that the versions
-matched and ordinary tool calls don't warn, although `check_server` and `get_gimp_info` still
-report the mismatch.
+Restart GIMP so it loads the new plugin, and reconnect your MCP client. `check_server` reports the
+plugin's version. If your client runs `uvx gimp-mcp-plugin`, restart it too, to check the new bridge.
 
 ## 6. Create the GitHub Release
 
@@ -114,7 +111,7 @@ plus upgrade instructions and a compare link (set `v` and `prev`):
 v=X.Y.Z prev=X.Y.W
 notes=$(mktemp)
 { awk -v h="## [$v]" 'index($0, h) == 1 {f = 1; next} /^## \[/ {f = 0} f' CHANGELOG.md
-  printf '### Upgrading\nRestart your MCP client so it starts the new server, then run `uvx gimp-mcp-plugin@latest install-plugin` and restart GIMP. The plugin and server versions must match.\n\n'
+  printf '### Upgrading\nRun `uvx gimp-mcp-plugin@latest install-plugin` and restart GIMP. If your MCP client runs `uvx gimp-mcp-plugin`, restart it too.\n\n'
   printf '**Full changelog:** https://github.com/gimp-mcp/gimp-mcp/compare/v%s...v%s\n' "$prev" "$v"
 } > "$notes"
 cat "$notes"

@@ -1,13 +1,8 @@
 {
   "mcpServers": {
     "gimp-mcp": {
-      "command": "uv",
-      "args": [
-        "run",
-        "--directory",
-        ".",
-        "gimp_mcp_server.py"
-      ]
+      "type": "http",
+      "url": "http://localhost:9877/mcp"
     }
   }
 }

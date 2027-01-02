@@ -11,7 +11,7 @@
   `requested_font` when the stripped non-empty request differs from `font`, and
   add `warning` only when step 3 substituted a fallback font.
 - edit_text omits font fields when `font` was not passed.
-- Tool descriptions in gimp_mcp_server.py document unknown-font fallback and
+- Tool descriptions in gimp_mcp_tools.py document unknown-font fallback and
   point to list_fonts.
 
 No GIMP needed: stubs gi.repository.
@@ -343,7 +343,7 @@ def main():
     with stubbed_gi():
         mod = load_plugin()
         plugin = mod.MCPPlugin()
-        import gimp_mcp_server as server
+        import gimp_mcp_tools as tools
 
         # ── 1. _resolve_font ──────────────────────────────────────────────────
         set_fonts("Sans-serif", "Serif", "Monospace", "DejaVu Sans Regular")
@@ -575,49 +575,39 @@ def main():
         check("edit_text returns error when GIMP has no fonts",
               r["status"] == "error" and "Comic Snas" in r.get("error", ""), str(r))
 
-        # ── 4. gimp_mcp_server wrappers & tool descriptions ───────────────────
+        # ── 4. gimp_mcp_tools wrappers & tool descriptions ────────────────────
         reset_scene("Sans-serif", "Serif")
-        sig_default = inspect.signature(server.add_text).parameters["font"].default
-        check("server.add_text default font parameter is 'Sans-serif'",
+        sig_default = inspect.signature(tools.add_text).parameters["font"].default
+        check("tools.add_text default font parameter is 'Sans-serif'",
               sig_default == "Sans-serif", repr(sig_default))
 
-        real_get_conn = server.get_gimp_connection
+        def run_command(command_type, params):
+            return {"add_text": plugin._add_text, "edit_text": plugin._edit_text}[command_type](params)
 
-        class DirectConn:
-            def send_command(self, command_type, params=None):
-                if command_type == "add_text":
-                    return plugin._add_text(params or {})
-                if command_type == "edit_text":
-                    return plugin._edit_text(params or {})
-                raise AssertionError(f"unexpected command: {command_type}")
+        tools.set_command_runner(run_command)
+        default_added = tools.add_text(text="Default via server")
+        check("tools.add_text with default font omits requested_font and warning",
+              default_added.get("font") == "Sans-serif"
+              and "requested_font" not in default_added
+              and "warning" not in default_added,
+              str(default_added))
 
-        server.get_gimp_connection = DirectConn
-        try:
-            default_added = server.add_text(None, text="Default via server")
-            check("server.add_text with default font omits requested_font and warning",
-                  default_added.get("font") == "Sans-serif"
-                  and "requested_font" not in default_added
-                  and "warning" not in default_added,
-                  str(default_added))
+        added = tools.add_text(text="Via server", font="Comic Snas")
+        check("tools.add_text forwards font, requested_font and warning",
+              added.get("font") == "Sans-serif"
+              and added.get("requested_font") == "Comic Snas"
+              and added.get("warning") == expected_warning,
+              str(added))
 
-            added = server.add_text(None, text="Via server", font="Comic Snas")
-            check("server.add_text forwards font, requested_font and warning",
-                  added.get("font") == "Sans-serif"
-                  and added.get("requested_font") == "Comic Snas"
-                  and added.get("warning") == expected_warning,
-                  str(added))
-
-            edited = server.edit_text(None, layer_name=added["layer_name"], font="Comic Snas")
-            check("server.edit_text forwards font, requested_font and warning",
-                  edited.get("font") == "Sans-serif"
-                  and edited.get("requested_font") == "Comic Snas"
-                  and edited.get("warning") == expected_warning,
-                  str(edited))
-        finally:
-            server.get_gimp_connection = real_get_conn
+        edited = tools.edit_text(layer_name=added["layer_name"], font="Comic Snas")
+        check("tools.edit_text forwards font, requested_font and warning",
+              edited.get("font") == "Sans-serif"
+              and edited.get("requested_font") == "Comic Snas"
+              and edited.get("warning") == expected_warning,
+              str(edited))
 
         for tool_name in ("add_text", "edit_text"):
-            desc = server.mcp._tool_manager.get_tool(tool_name).description or ""
+            desc = tools.registry.tools[tool_name].definition()["description"]
             check(f"{tool_name} MCP description mentions list_fonts and warning",
                   "list_fonts" in desc and "warning" in desc and "requested_font" in desc,
                   desc)

@@ -4,22 +4,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a GIMP MCP (Model Context Protocol) integration that enables external control of GIMP 3.2 through Claude Desktop and other MCP clients. The system consists of two main components:
-
-1. **GIMP Plugin** (`gimp-mcp-plugin.py`): A GIMP 3.2 plugin that starts a socket server inside GIMP
-2. **MCP Server** (`gimp-mcp-server.py`): An MCP server that connects to the GIMP plugin and exposes GIMP functionality
+This is a GIMP MCP (Model Context Protocol) integration that enables external control of GIMP 3.2 through Claude Code and other MCP clients. The MCP server runs inside GIMP, as a plugin; clients connect to `http://localhost:9877/mcp`.
 
 ## Architecture
 
-The system uses a client-server architecture:
-- GIMP Plugin creates a socket server (localhost:9877) that accepts Python-Fu commands
-- MCP Server connects to this socket and exposes a `call_api` tool for MCP clients
-- Commands are executed in GIMP's Python-Fu environment with access to the full GIMP 3.2 API
+- `gimp-mcp-plugin.py`: the GIMP 3.2 plugin. Listens on localhost:9877 and holds the commands
+  behind the tools (`execute_command`), with access to the full GIMP 3.2 API
+- `gimp_mcp_http.py`: MCP over Streamable HTTP, tool schemas and argument conversion. Standard
+  library only: GIMP's bundled Python has no `mcp` package, and on macOS may refuse to load the
+  package's compiled dependencies. Serves MCP 2026-07-28 and the older `initialize` handshake
+- `gimp_mcp_tools.py`: the tools MCP clients see (docstrings and type hints) and the prompts. Each
+  tool calls a plugin command with `send_command()`
+- `gimp_mcp_server.py`: `uvx gimp-mcp-plugin`. Passes stdio messages on to the URL, for clients that
+  must start a command (chats in Claude Desktop), and has the `install-plugin` subcommand. No tool logic
+
+A connection to port 9877 that starts with a capital letter is HTTP; anything else is the older
+protocol of one JSON command per line, which the live tests and example scripts use.
 
 ## Installation & Setup
 
-The server and plugin ship together on PyPI as `gimp-mcp-plugin`; `uvx gimp-mcp-plugin` runs
-the server, and the bundled `gimp-mcp-plugin.py` is installed with the `install-plugin` subcommand.
+The package on PyPI is `gimp-mcp-plugin`. Its `install-plugin` subcommand copies the plugin's files
+into GIMP; without a subcommand it runs the stdio bridge.
 
 ### GIMP Plugin Installation
 ```bash
@@ -34,21 +39,19 @@ upgrading GIMP; the active path is shown in **Edit > Preferences > Folders > Plu
 
 Then start it from **Tools > MCP > Start MCP Server** in GIMP, or enable autostart (and set the
 port) in **Tools > MCP > MCP Server Settings...**. Settings are stored in `gimp-mcp.json` in the
-GIMP config dir; a non-default port must also be set as `GIMP_MCP_PORT` for the MCP server.
-The MCP server waits up to 300 s for GIMP per command; `GIMP_MCP_TIMEOUT` (seconds) changes that.
+GIMP config dir; a non-default port also goes in the client's URL, or in `GIMP_MCP_PORT` for the
+stdio bridge. Re-run `install-plugin` and restart GIMP after changing any of the plugin's files.
 
-The plugin and server versions must match exactly. On a mismatch tool results carry a
-`version_warning` with the fix command (issue #112), as do `check_server` and `get_gimp_info`.
-The server checks a match only once per process, so after a plugin update ordinary tool calls
-don't warn until `check_server` or `get_gimp_info` runs or the MCP client restarts.
 A release bumps `pyproject.toml` `version`, `SERVER_VERSION` in `gimp_mcp_server.py` and
 `PLUGIN_VERSION` in `gimp-mcp-plugin.py` together
 (`tests/test_version_handshake.py` checks this). It also renames `## [Unreleased]` in
 `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`, adds a fresh empty `[Unreleased]` section, and
 updates the compare links at the bottom. User-facing PRs add their entry under `[Unreleased]`.
 
-### MCP Server Configuration
-Add to Claude Desktop config (`~/.config/Claude/claude_desktop_config.json`):
+### MCP Client Configuration
+Claude Code: `claude mcp add --transport http gimp-mcp http://localhost:9877/mcp`. Started in this
+repo, it uses `.mcp.json`, which has the same URL. Chats in Claude Desktop can't reach localhost
+URLs, so they need the bridge in `claude_desktop_config.json`:
 ```json
 {
   "mcpServers": {
@@ -59,9 +62,6 @@ Add to Claude Desktop config (`~/.config/Claude/claude_desktop_config.json`):
   }
 }
 ```
-For development, run from the checkout instead:
-`"command": "uv", "args": ["run", "--directory", "/path/to/gimp-mcp", "gimp_mcp_server.py"]`.
-Claude Code started in the repo uses `.mcp.json`, which does the same.
 
 ## Development Commands
 
@@ -94,6 +94,8 @@ There is no build step.
   exist, Python silently falls back to `/tmp`). Snap GIMP has a private `/tmp`, so files the
   tests pass through it are not found (`test_bitmap_composite_live.py` and
   `test_sprite_sheet_edit_text_live.py` fail without it).
+  `tests/test_mcp_http.py` and `tests/test_stdio_bridge.py` check the MCP server and the bridge
+  against the official SDK (`mcp`, a dev dependency only).
   New offline tests can load the plugin without GIMP through `install_gi_stub()` and
   `load_plugin()` from `tests/test_pdb_status.py`, as `tests/test_grouped_layers.py` and
   `tests/test_layer_undo_groups.py` do.
@@ -195,8 +197,8 @@ Gimp.displays_flush()
 
 ## File Structure
 
-- `gimp-mcp-plugin.py`: GIMP plugin with socket server and command execution
-- `gimp_mcp_server.py`: MCP server that bridges socket to MCP protocol
+- `gimp-mcp-plugin.py`, `gimp_mcp_http.py`, `gimp_mcp_tools.py`: the plugin (see Architecture)
+- `gimp_mcp_server.py`: stdio bridge and `install-plugin`
 - `docs/best_practices.md`: Best practices, common recipes, self-critique checklist, and guidelines exposed via MCP prompts
 - `docs/iterative_workflow.md`: Professional iterative workflow guidance for building complex images with layer management and validation
 - `GIMP_MCP_PROTOCOL.md`: Detailed API documentation and examples

@@ -4,15 +4,41 @@ All notable changes to `gimp-mcp-plugin` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-The plugin and the MCP server must run exactly the same version. To upgrade, restart your
-MCP client so it starts the new server, then run `uvx gimp-mcp-plugin@latest install-plugin`
-and restart GIMP. If you pin the server to a version, install that version's plugin with
+To upgrade, run `uvx gimp-mcp-plugin@latest install-plugin` and restart GIMP. Up to 0.12, the MCP
+server was a separate program that had to be the same version as the plugin, so also restart your
+MCP client if it runs `uvx gimp-mcp-plugin`. To install a specific version of the plugin, use
 `uvx gimp-mcp-plugin@X.Y.Z install-plugin`; from a checkout, run
-`uv run gimp_mcp_server.py install-plugin`. When the versions differ, tool results include a
-`version_warning` with the right command (before 0.9.0, only `check_server` and
-`get_gimp_info` did).
+`uv run gimp_mcp_server.py install-plugin`.
 
 ## [Unreleased]
+
+**Update the plugin** (`uvx gimp-mcp-plugin@latest install-plugin`, then restart GIMP): with an
+older one, `uvx gimp-mcp-plugin@latest` lists the tools, but calls return an error asking for the
+update.
+
+### Added
+- The MCP server runs inside GIMP. Clients on your machine that support MCP over HTTP only need the
+  URL `http://localhost:9877/mcp`, with no `uvx` or Python command:
+  `claude mcp add --transport http gimp-mcp http://localhost:9877/mcp`. It supports MCP 2026-07-28
+  and the older versions with an `initialize` handshake, and refuses requests from websites.
+- Commands that take longer than 10 seconds report progress to the client.
+
+### Changed
+- `uvx gimp-mcp-plugin` passes messages on to that URL, for clients that have to start a command,
+  such as chats in Claude Desktop. It no longer depends on the `mcp` package.
+- `install-plugin` installs several files, not only `gimp-mcp-plugin.py`. The plugin doesn't
+  start its server without the others.
+- Commands have no time limit of their own, and `GIMP_MCP_TIMEOUT` no longer has an effect. The
+  MCP client's own limit applies.
+- Errors about a tool's arguments are shorter and name every problem, e.g.
+  `Invalid arguments: width must be a whole number, got 1.5; height is required`.
+- `check_server` returns `connected`, `gimp_version` and `plugin_version`, or an `error`.
+  `restart_server` does the same, without a delay.
+
+### Removed
+- `version_warning` in tool results, and `server_version`, `version_ok` and `timeout_seconds` in
+  `check_server` and `get_gimp_info`. The tools are part of the plugin now, so there are no two
+  versions to compare.
 
 ### Fixed
 - `export_icon_sizes` exports the 83.5 pt iOS icon at 2x as `icon_83.5@2x.png` (167 px).

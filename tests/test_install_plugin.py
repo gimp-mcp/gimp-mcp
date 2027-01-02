@@ -4,13 +4,14 @@
 Uses a temporary fake home directory, so the real GIMP config is never touched.
 Linux/macOS paths are exercised by faking the platform where needed.
 
-Run with the project environment (needs the mcp package): uv run tests/test_install_plugin.py
+Run with: uv run tests/test_install_plugin.py
 Exits 0 on pass, 1 on fail.
 """
 import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -112,6 +113,21 @@ if os.name != "nt":
               code == 0 and target.read_bytes() == server.PLUGIN_SOURCE.read_bytes()
               and "new install" in out and "Restart GIMP" in out, out)
         check("installed plugin is executable", os.access(target, os.X_OK))
+        installed = {p.relative_to(target.parent).as_posix(): p.read_bytes()
+                     for p in target.parent.rglob("*") if p.is_file()}
+        check("the files the plugin needs are installed with it",
+              installed == {name: source.read_bytes()
+                            for name, source in server._plugin_files().items()}
+              and {"gimp_mcp_http.py", "gimp_mcp_tools.py", "docs/best_practices.md"} <= set(installed),
+              str(list(installed)))
+        # As GIMP runs it: from its folder, without the checkout on the path.
+        code = ("import os, sys, gimp_mcp_tools as t; assert os.path.samefile(os.path.dirname(t.__file__), sys.argv[1]), t.__file__; "
+                "print(len(t.registry.tools), t.gimp_iterative_workflow()[:20])")
+        result = subprocess.run([sys.executable, "-c", code, str(target.parent)], cwd=target.parent,
+                                capture_output=True, text=True)
+        check("the installed tools and prompts load from there",
+              result.returncode == 0 and "# Iterative Workflow" in result.stdout, result.stderr[-300:])
+        shutil.rmtree(target.parent / "__pycache__", ignore_errors=True)
 
         # Update over a plugin from before the version handshake.
         target.write_text("# old plugin without a version\n")
@@ -131,9 +147,13 @@ if os.name != "nt":
                 raised = False
             except OSError:
                 raised = True
-        leftovers = [p.name for p in target.parent.iterdir() if p != target]
+        leftovers = {p.relative_to(target.parent).as_posix() for p in target.parent.rglob("*")
+                     if p.is_file()} - set(server._plugin_files())
+        intact = all((target.parent / name).read_bytes() == source.read_bytes()
+                     for name, source in server._plugin_files().items() if source != server.PLUGIN_SOURCE)
         check("failed copy keeps the old plugin and cleans up",
-              raised and target.read_text() == "# old plugin\n" and not leftovers, str(leftovers))
+              raised and target.read_text() == "# old plugin\n" and intact and not leftovers,
+              str(leftovers))
 
     with fake_home() as home:
         code, _, err = run_cli()
@@ -163,12 +183,10 @@ with fake_home() as home:
             check("standard APPDATA dir wins a version tie with MSIX",
                   found == appdata / "GIMP/3.2", str(found))
 
-# The install command shown in version warnings matches how the server is running.
+# The install command shown for an outdated plugin matches how the server is running.
 with mock.patch.object(server, "_running_from_checkout", return_value=False):
     check("installed server suggests the matching uvx version",
           server.install_plugin_command() == f"uvx gimp-mcp-plugin@{server.SERVER_VERSION} install-plugin")
-    check("installed server's version warning uses that command",
-          server.install_plugin_command() in server.version_status(None)["version_warning"])
 with mock.patch.object(server, "_running_from_checkout", return_value=True):
     check("checkout suggests uv run from the checkout",
           server.install_plugin_command().startswith("uv run --directory ")
